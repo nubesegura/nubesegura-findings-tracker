@@ -32,6 +32,19 @@
         "gitleaks": ".github/workflows/findings-report.yml"
       },
       "epoch": 1
+    },
+    {
+      "repository_id": 1509550041,
+      "visibility": "public",
+      "name": "nubesegura-findings-tracker",
+      "workflows": {
+        "checkov": ".github/workflows/reception-test.yml",
+        "pip-audit": ".github/workflows/reception-test.yml",
+        "gitleaks": ".github/workflows/reception-test.yml"
+      },
+      "epoch": 1,
+      "test": true,
+      "test_until": "2027-01-07"
     }
   ]
 }

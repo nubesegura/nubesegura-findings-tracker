@@ -30,8 +30,12 @@ def registry_of(*entries: dict[str, Any]) -> bytes:
 def test_the_committed_list_has_the_pilots_and_hides_the_private_name() -> None:
     registry = load_registry(CONFIG)
 
-    assert len(registry.repositories) == 3
-    assert [r.name is None for r in registry.repositories if r.private] == [True]
+    pilots = [r for r in registry.repositories if r.test_until is None]
+    test_senders = [(r.repository_id, r.name, r.test_until) for r in registry.repositories if r.test_until]
+    assert len(pilots) == 3
+    assert [r.name is None for r in pilots if r.private] == [True]
+    assert test_senders == [(1509550041, "nubesegura-findings-tracker", date(2027, 1, 7))]
+    assert set(registry.repositories[-1].workflows.values()) == {WORKFLOW}
     assert all(set(r.workflows) == set(Tool) for r in registry.repositories)
 
 

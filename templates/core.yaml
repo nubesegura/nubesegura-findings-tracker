@@ -996,8 +996,8 @@ Resources:
         - {Key: repo-name, Value: nubesegura-findings-tracker}
         - {Key: env-type, Value: org}
 
-# No bucket name, ARN or account ID: the deployment log of a public repository shows the outputs.
+# No bucket name, ARN or account ID in the outputs: the repository and its logs are public.
 Outputs:
   ReceptionUrl:
-    Description: Value of the variable FINDINGS_INGEST_URL of each pilot
+    Description: Value of the secret FINDINGS_INGEST_URL of each pilot
     Value: !Sub https://${IngestApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1/reports
