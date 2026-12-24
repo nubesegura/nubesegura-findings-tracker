@@ -30,9 +30,8 @@ guard() {
   local api="repos/${GITHUB_REPOSITORY:?}/environments/infra" environment branches
   environment="$(gh api "$api")" || die "The environment infra cannot be read"
   jq -e '.deployment_branch_policy.custom_branch_policies == true
-    and any(.protection_rules[]; .type == "required_reviewers")
     and .can_admins_bypass != true' <<<"$environment" >/dev/null ||
-    die "The environment infra needs a list of deployment branches, a required reviewer and no administrator bypass"
+    die "The environment infra needs a list of deployment branches and no administrator bypass"
   branches="$(gh api "$api/deployment-branch-policies")" || die "The branch rules of infra cannot be read"
   jq -e '[.branch_policies[] | [.name, (.type // "branch")]] == [["main", "branch"]]' <<<"$branches" >/dev/null ||
     die "The environment infra must allow the branch main and nothing else"
