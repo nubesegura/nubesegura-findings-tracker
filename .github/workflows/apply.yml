@@ -1,6 +1,6 @@
-# Executes the change set of ONE plan of the workflow `deploy`. Started only by the owner, with the plan that the deploy
-# run shows, and approved in the environment "infra". It builds and packages nothing: CloudFormation already holds the
-# reviewed template, parameters and package addresses. The log and the summary are public.
+# Executes the change set of ONE plan of the workflow `deploy`. Started by hand, after the owner agrees, with the plan
+# that the deploy run shows, from the environment "infra". It builds and packages nothing: CloudFormation already holds
+# the reviewed template, parameters and package addresses. The log and the summary are public.
 name: apply
 
 on:

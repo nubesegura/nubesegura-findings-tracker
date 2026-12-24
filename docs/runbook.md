@@ -10,7 +10,7 @@ repository names into an issue, a pull request or a log.
 
 1. Environment `infra`, created by hand:
    - Deployment branches and tags: "Selected branches and tags", one rule, branch `main`.
-   - Required reviewers: the owner. Leave "Prevent self-review" off, or nobody can approve.
+   - Required reviewers: none.
    - "Allow administrators to bypass configured protection rules": off.
 2. Secrets of the environment `infra` (not of the repository), each in one line:
 
@@ -35,18 +35,22 @@ repository names into an issue, a pull request or a log.
 
 ### What protects the deployment
 
-**The protection is the environment `infra`, with its branch rule (only `main`) and its required reviewer.** GitHub
-checks them before a job gets its secrets or a token. Both workflows also refuse any other branch, and
-`changesets.sh guard` stops the deployment if the rule or the reviewer is missing. A pull request of a fork gets no
-token and no secret.
+**The protection is the environment `infra`, with its branch rule (only `main`) and no administrator bypass.** GitHub
+checks the branch rule before a job gets its secrets or a token. Both workflows also refuse any other branch, and
+`changesets.sh guard` stops the deployment if the branch rule is missing or allows another branch, or if administrators
+can bypass. A pull request of a fork gets no token and no secret.
+
+`infra` has no required reviewer, so no run waits for an approval. `deploy` only creates the change set; `apply` is
+started by hand with the plan, after the owner agrees. **GitHub does not enforce that agreement: anyone with write access
+to the repository can start `apply`, limited to `main`.**
 
 ## Deployment (not tested)
 
-1. Merge into `main`. `deploy` builds, waits for your approval of `infra` and creates the change set. Nothing runs.
+1. Merge into `main`. `deploy` builds and creates the change set. It does not execute it.
    A change of documentation only starts no run: use "Run workflow" on `main`.
 2. Read the table in the summary of the run. Values are not shown: see them in the CloudFormation console, tab Change
    sets.
-3. Actions, `apply`, "Run workflow" on `main` with the plan shown (`plan-<SHA>-<run>-<attempt>`), then approve `infra`.
+3. After the owner agrees: Actions, `apply`, "Run workflow" on `main` with the plan shown (`plan-<SHA>-<run>-<attempt>`).
 4. Download the logs of both runs, copy their summaries too, and search them for private values:
 
    ```bash
@@ -61,15 +65,14 @@ token and no secret.
 **Never** use "Re-run with debug logging", nor set `ACTIONS_STEP_DEBUG` or `ACTIONS_RUNNER_DEBUG`: the debug log of a
 public repository shows internal values that the masks may not cover.
 
-The code of the functions passes from `build` to `plan` in an artifact that lasts **1 day**. If the approval of
-`infra` arrives later, the download fails: use "Run workflow" on `main` for a new run (not "Re-run failed jobs", which
-does not build again).
+The code of the functions passes from `build` to `plan` in an artifact that lasts **1 day**. If `plan` runs again
+later, the download fails: use "Run workflow" on `main` for a new run (not "Re-run failed jobs", which does not build
+again).
 
 `plan` uploads the packages with `--force-upload`. `apply` uses the packages of the plan.
 
 `apply` refuses a plan when `main` has moved, when there is a newer `deploy` run, when that run did not succeed or when
-the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run; a run that
-waits for approval keeps the queue.
+the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run.
 
 ### First deployment, in order
 
@@ -79,7 +82,7 @@ waits for approval keeps the queue.
 4. Ruleset of `main` (4). If GitHub does not offer a check that has never run, add it after step 6 and before the merge.
 5. Check that the accounts baseline exists in Security (deploy role, boundary, artifacts bucket, API Gateway logs role).
 6. Pull request with everything else, workflows included. Wait for its checks.
-7. Merge. Approve `deploy`, read the change set, run `apply`, approve it.
+7. Merge. Read the change set of `deploy` and, after the owner agrees, run `apply`.
 8. Confirm the subscription email. While it is pending, alarms and budget notices are lost.
 9. GitHub setting 6, then the acceptance checks, **C9 first**.
 

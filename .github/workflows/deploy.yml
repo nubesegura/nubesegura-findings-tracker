@@ -1,7 +1,7 @@
 # Plans main: builds, then creates the change set of the core stack and shows it. It never executes it: the workflow
-# `apply` does, started by the owner with the plan of this run. Only the plan job reaches AWS, from the environment
-# "infra", after the owner approves it. The logs, the summary and the artifacts are public: no artifact holds anything
-# but the code of this repository and its packages, and the output of AWS and SAM is never printed.
+# `apply` does, started by hand with the plan of this run after the owner agrees. Only the plan job reaches AWS, from
+# the environment "infra". The logs, the summary and the artifacts are public: no artifact holds anything but the code
+# of this repository and its packages, and the output of AWS and SAM is never printed.
 name: deploy
 
 on:

@@ -167,7 +167,7 @@ def test_the_gates_reject(tmp_path: Path) -> None:
 
     environment: dict[str, Any] = {
         "deployment_branch_policy": {"custom_branch_policies": True},
-        "protection_rules": [{"type": "required_reviewers"}],
+        "protection_rules": [{"type": "branch_policy"}],  # no required reviewer
         "can_admins_bypass": False,
     }
     main = {"name": "main", "type": "branch"}
@@ -175,7 +175,6 @@ def test_the_gates_reject(tmp_path: Path) -> None:
     assert run(tmp_path, "guard", gh=settings)[0] == 0
     weak: list[dict[str, Any]] = [
         {"deployment_branch_policy": None},
-        {"protection_rules": []},
         {"can_admins_bypass": True},
     ]
     for wrong in weak:
