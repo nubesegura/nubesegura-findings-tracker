@@ -1,0 +1,124 @@
+# Each job sets up its tools and calls scripts/ci_local.sh: the commands live there, not here.
+# No secrets, no AWS access, no deployment.
+# A job or step whose subject does not exist yet shows as skipped, never as passed. If the detection fails, it runs.
+name: ci
+
+on:
+  # Without a path filter: these jobs are required checks, and a filtered workflow would leave them pending for ever.
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/*.drawio", "docs/*.png"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  subjects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      package: ${{ steps.subjects.outputs.package }}
+      frontend: ${{ steps.subjects.outputs.frontend }}
+      templates: ${{ steps.subjects.outputs.templates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find what there is to check
+        id: subjects
+        run: bash scripts/ci_local.sh subjects | tee -a "$GITHUB_OUTPUT"
+
+  python:
+    needs: subjects
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain versions
+        id: versions
+        run: bash scripts/ci_local.sh versions >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.versions.outputs.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: bash scripts/ci_local.sh setup
+      - run: bash scripts/ci_local.sh lint
+      - run: bash scripts/ci_local.sh types
+      - run: bash scripts/ci_local.sh imports
+        if: needs.subjects.outputs.package != 'false'
+      - run: bash scripts/ci_local.sh test
+
+  frontend:
+    needs: subjects
+    if: ${{ !cancelled() && needs.subjects.outputs.frontend != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain versions
+        id: versions
+        run: bash scripts/ci_local.sh versions >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ steps.versions.outputs.flutter-version }}
+          channel: stable
+          cache: true
+      - run: bash scripts/ci_local.sh frontend
+      - name: Keep the differences of failed golden tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-failures
+          path: src/frontend/test/**/failures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  iac:
+    needs: subjects
+    if: ${{ !cancelled() && needs.subjects.outputs.templates != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain versions
+        id: versions
+        run: bash scripts/ci_local.sh versions >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.versions.outputs.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: bash scripts/ci_local.sh setup
+      - run: bash scripts/ci_local.sh iac
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain versions
+        id: versions
+        run: bash scripts/ci_local.sh versions >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.versions.outputs.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: bash scripts/ci_local.sh setup
+      - run: bash scripts/ci_local.sh workflows

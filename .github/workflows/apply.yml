@@ -1,0 +1,62 @@
+# Executes the change set of ONE plan of the workflow `deploy`. Started only by the owner, with the plan that the deploy
+# run shows, and approved in the environment "infra". It builds and packages nothing: CloudFormation already holds the
+# reviewed template, parameters and package addresses. The log and the summary are public.
+name: apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: Plan shown by the deploy run (plan-<commit SHA>-<run number>-<attempt>)
+        required: true
+        type: string
+
+permissions: {}
+
+# Shared with deploy: one at a time, and one in progress is never cancelled.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: infra
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # The three checks run before anything asks for AWS credentials.
+      - name: Check the protection of the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/changesets.sh guard
+      - name: Check the plan and its deploy run
+        env:
+          PLAN: ${{ inputs.plan }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/changesets.sh check_run "$PLAN"
+      - name: Mask private values
+        env:
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
+          BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
+          PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
+        run: bash scripts/changesets.sh mask
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: us-east-2
+          mask-aws-account-id: true
+      - name: Execute the change set
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: bash scripts/changesets.sh apply "$PLAN"

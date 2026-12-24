@@ -1,0 +1,38 @@
+# Negative test of the reception: a pull request, or a branch that is not main, must be refused. It fails if it is not.
+# It runs on pull_request, never on pull_request_target. A pull request from a fork gets no token from GitHub, so only
+# the request without a token is checked there. Without the address of the reception the job shows as skipped.
+# No secrets, no environment, no AWS access. Removed before the first real report.
+name: reception-negative
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reception-negative-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rejected:
+    if: ${{ vars.FINDINGS_INGEST_URL != '' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Expect the reception to refuse this run
+        env:
+          FINDINGS_INGEST_URL: ${{ vars.FINDINGS_INGEST_URL }}
+        # A failed report: if it were accepted by mistake, it would change no finding.
+        run: python -I sender/send.py --expect-rejected checkov samples/checkov/failed.json
