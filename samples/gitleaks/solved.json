@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "tool": "gitleaks",
+  "tool_version": "0.0.0-sample",
+  "result": "ok",
+  "targets": {
+    "commits": 2,
+    "files": 3
+  },
+  "findings": [
+    {
+      "rule_id": "sample-rule",
+      "file": "example/other-settings.txt",
+      "line": 3,
+      "commit": "1111111111111111111111111111111111111111",
+      "first_commit": "1111111111111111111111111111111111111111",
+      "value": 1,
+      "scan": "history"
+    },
+    {
+      "rule_id": "sample-rule",
+      "file": "example/other-settings.txt",
+      "line": 3,
+      "commit": "1111111111111111111111111111111111111111",
+      "first_commit": "1111111111111111111111111111111111111111",
+      "value": 1,
+      "scan": "files"
+    }
+  ],
+  "exclusions": [
+    {
+      "commit": "2222222222222222222222222222222222222222",
+      "file": "example/settings.txt",
+      "rule_id": "sample-rule",
+      "line": 7
+    }
+  ]
+}

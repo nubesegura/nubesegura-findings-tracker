@@ -1,0 +1,4 @@
+# Empty on purpose: exceptions are managed only in the rules repository, and its file is never downloaded here.
+# The scan needs a list, so it receives this one. Do not add entries.
+version: 1
+exceptions: []

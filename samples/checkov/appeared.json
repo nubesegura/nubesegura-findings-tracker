@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "tool": "checkov",
+  "tool_version": "0.0.0-sample",
+  "result": "ok",
+  "targets": [
+    {
+      "path": "example-templates",
+      "files": [
+        "example-templates/sample-stack.yaml"
+      ],
+      "results": 4
+    }
+  ],
+  "rules_run": [
+    "SC-AWS-SAMPLE-001"
+  ],
+  "findings": [
+    {
+      "check_id": "SC-AWS-SAMPLE-001",
+      "check_name": "Sample rule of a fake bucket",
+      "file_path": "example-templates/sample-stack.yaml",
+      "resource": "AWS::S3::Bucket.SampleLogsBucket",
+      "status": "FAILED",
+      "line": 40
+    },
+    {
+      "check_id": "SC-AWS-SAMPLE-001",
+      "check_name": "Sample rule of a fake bucket",
+      "file_path": "example-templates/sample-stack.yaml",
+      "resource": "AWS::S3::Bucket.SampleDataBucket",
+      "status": "FAILED",
+      "line": 12
+    }
+  ],
+  "severities": [
+    {
+      "check_id": "SC-AWS-SAMPLE-001",
+      "severity": "high"
+    }
+  ],
+  "not_evaluated": [],
+  "not_scanned": []
+}

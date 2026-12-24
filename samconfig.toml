@@ -1,0 +1,20 @@
+# No bucket, account ID or secret here. The workflows do not run "sam deploy": they create change sets and take from the
+# deploy section the stack name, the S3 prefix, the capabilities and the tags. The private parameters come from the
+# secrets of the environment "infra"; the others, from parameters/org.json. sam build needs python3.14 on the PATH.
+version = 0.1
+
+[core.build.parameters]
+template_file = "templates/core.yaml"
+build_dir = ".aws-sam/build-core"
+
+[core.validate.parameters]
+template_file = "templates/core.yaml"
+region = "us-east-2"
+lint = true
+
+[core.deploy.parameters]
+stack_name = "stk-useast2-fndtrack-core-org"
+region = "us-east-2"
+capabilities = "CAPABILITY_NAMED_IAM"
+s3_prefix = "nubesegura-findings-tracker/core"
+tags = "team-owner=nube-segura project-name=nubesegura-findings-tracker app-name=findings-tracker repo-name=nubesegura-findings-tracker env-type=org"

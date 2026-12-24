@@ -1,0 +1,231 @@
+# Runbook - Findings Tracker (stage 1)
+
+Stack `stk-useast2-fndtrack-core-org`, Security account, `us-east-2`. Operator actions use the `CloudOps` role.
+The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
+repository names into an issue, a pull request or a log.
+
+**Status: not tested.** Nothing here has been run in GitHub or AWS. Each procedure says so until it has.
+
+## GitHub settings, before the first workflow reaches `main` (not tested)
+
+1. Environment `infra`, created by hand:
+   - Deployment branches and tags: "Selected branches and tags", one rule, branch `main`.
+   - Required reviewers: the owner. Leave "Prevent self-review" off, or nobody can approve.
+   - "Allow administrators to bypass configured protection rules": off.
+2. Secrets of the environment `infra` (not of the repository), each in one line:
+
+   | Secret | Value |
+   |---|---|
+   | `ROLE_ARN` | ARN of the deploy role of the accounts baseline in Security |
+   | `ALERT_EMAIL` | Mailbox of the alarms and budget notices |
+   | `SECOPS_ROLE_SUFFIX` | Last part of the name of the `AWSReservedSSO_SecOps_...` role (16 hex characters) |
+   | `BREAK_GLASS_ROLE_NAME` | Name of the break-glass role of the baseline |
+   | `PRIVATE_REPOSITORY_NAMES` | JSON object, numeric repository ID to name: `{"<id>":"<name>"}`, or `{}` |
+
+3. Secret of the repository: `CHECKOV_RULES_READ_TOKEN` (fine-grained, `contents: read` of the rules repository only,
+   with an end date). Add it also as a Dependabot secret, so that `custom-rules-scan` runs on the pull requests of
+   Dependabot.
+4. Ruleset of `main`: pull request required, no force push, no deletion, required checks `python`, `iac`, `workflows`,
+   `custom-rules-scan`, `Template drift`, `pip-audit`, `gitleaks` and `Dependabot coverage`. The deployment does not
+   wait for the checks: this rule is what stops a merge with a failed one.
+5. Repository public, secret scanning with push protection, approval required for the workflows of every outside
+   contributor, and default permissions of `GITHUB_TOKEN` read only (Settings, Actions, General).
+6. After the first deployment: variable of the repository `FINDINGS_INGEST_URL` (output `ReceptionUrl`, CloudFormation
+   console). Only the two test workflows use it.
+
+### What protects the deployment
+
+**The protection is the environment `infra`, with its branch rule (only `main`) and its required reviewer.** GitHub
+checks them before a job gets its secrets or a token. Both workflows also refuse any other branch, and
+`changesets.sh guard` stops the deployment if the rule or the reviewer is missing. A pull request of a fork gets no
+token and no secret.
+
+## Deployment (not tested)
+
+1. Merge into `main`. `deploy` builds, waits for your approval of `infra` and creates the change set. Nothing runs.
+   A change of documentation only starts no run: use "Run workflow" on `main`.
+2. Read the table in the summary of the run. Values are not shown: see them in the CloudFormation console, tab Change
+   sets.
+3. Actions, `apply`, "Run workflow" on `main` with the plan shown (`plan-<SHA>-<run>-<attempt>`), then approve `infra`.
+4. Download the logs of both runs, copy their summaries too, and search them for private values:
+
+   ```bash
+   grep -rniE '[0-9]{12}|arn:aws|bckt-|AWSReservedSSO|d-[0-9a-f]{10}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]|https?://[^ ]*(saml|metadata)' <folder>
+   grep -rniF -f <file outside the repository> <folder>
+   ```
+
+   The file of the second search has one value per line: account ID, email, suffix of the SecOps role, name of the
+   break-glass role and each private repository name. Delete it afterwards. A commit SHA or an ID of the runner can
+   match the first search: read each line. If a private value shows, delete the run and fix the cause.
+
+**Never** use "Re-run with debug logging", nor set `ACTIONS_STEP_DEBUG` or `ACTIONS_RUNNER_DEBUG`: the debug log of a
+public repository shows internal values that the masks may not cover.
+
+The code of the functions passes from `build` to `plan` in an artifact that lasts **1 day**. If the approval of
+`infra` arrives later, the download fails: use "Run workflow" on `main` for a new run (not "Re-run failed jobs", which
+does not build again).
+
+`plan` uploads the packages with `--force-upload`. `apply` uses the packages of the plan.
+
+`apply` refuses a plan when `main` has moved, when there is a newer `deploy` run, when that run did not succeed or when
+the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run; a run that
+waits for approval keeps the queue.
+
+### First deployment, in order
+
+1. The list of repositories of the rules repository (`repos.yaml`) has this repository, merged there.
+2. Repository settings (5 above), then the environment `infra` with its secrets (1 and 2) and the rules token (3).
+3. First commit **without** `.github/workflows`, pushed to `main`.
+4. Ruleset of `main` (4). If GitHub does not offer a check that has never run, add it after step 6 and before the merge.
+5. Check that the accounts baseline exists in Security (deploy role, boundary, artifacts bucket, API Gateway logs role).
+6. Pull request with everything else, workflows included. Wait for its checks.
+7. Merge. Approve `deploy`, read the change set, run `apply`, approve it.
+8. Confirm the subscription email. While it is pending, alarms and budget notices are lost.
+9. GitHub setting 6, then the acceptance checks, **C9 first**.
+
+### Blocked changes
+
+The run stops, and nothing is executed, on:
+
+- any replacement, and a possible replacement caused by a change of the template itself;
+- a deletion, or a possible replacement, of the table, a bucket or a bucket policy;
+- a deletion of the two audit log groups;
+- a change set with no changes listed, or one that cannot be read.
+
+A possible replacement that only comes from a value of another resource (usual for the permissions of a function when
+its code changes) is shown and does not stop. A change of the deletion protection, lifecycle, policy or retention of
+the table or the buckets is marked **CHECK** and does not stop either, because legitimate deployments need it (for example,
+the removal of an object): read it in the console before `apply`. There is no switch to skip a block: correct
+the template, or change the check in a reviewed pull request and remove it again afterwards.
+
+### When a deployment fails (not tested)
+
+The log shows the stack state, the logical IDs and the kind of error. Read the reason in the CloudFormation console.
+
+| State or symptom | What to do |
+|---|---|
+| `UPDATE_ROLLBACK_COMPLETE` | Fix, merge or run `deploy` again, then `apply` |
+| `UPDATE_ROLLBACK_FAILED` | Console, "Continue update rollback", then as above |
+| `REVIEW_IN_PROGRESS` | A first change set not executed. Apply it, or run `deploy` again |
+| `ROLLBACK_COMPLETE` (first creation failed) | Delete the stack, check the leftovers below, run `deploy` again |
+| `ROLLBACK_FAILED` on the first creation | See 'First creation that does not clean up' below |
+
+#### First creation that does not clean up
+
+The rollback cannot delete the new table, because its deletion protection refuses it. The owner does these steps by
+hand; nothing here is automatic.
+
+1. Check that the table `tb-useast2-fndtrack-history-org` has no items.
+2. Delete the stack. The console may ask to retain what it cannot delete: retain the table.
+3. Turn the deletion protection of the table off and delete the table.
+4. Look for anything else left with a fixed name (buckets, log groups). Delete only what is empty and from this failed
+   creation.
+5. Fix the cause and run `deploy` again.
+
+**What `Retain` leaves.** The table, both buckets, their two policies and the two audit log groups use
+`RetainExceptOnCreate`: a failed first creation removes them (except the protected table, above), and they are kept
+when a working stack is deleted. Their names are fixed, so one that is left behind makes the next creation fail with
+"already exists". If it holds data, never delete it: import it.
+
+#### Import after the stack was deleted
+
+1. Make a copy of `templates/core.yaml`, outside the repository, with only the parameters and these resources:
+   `HistoryTable`, `AccessLogBucket`, `AccessLogBucketPolicy`, `ReportsBucket`, `ReportsBucketPolicy`,
+   `IngestLogGroup` and `IngestAccessLogGroup`, without `Transform`. From `ReportsBucket` remove `DependsOn` and
+   `NotificationConfiguration`, and remove the outputs.
+2. Create a change set of type `IMPORT` for `stk-useast2-fndtrack-core-org` with the identifiers: table name, the two
+   bucket names (also for their policies) and the two log group names. Read it and execute it.
+3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
+
+**Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
+
+## A report was not processed (not tested)
+
+Two alarms send an email. Fix the cause before reprocessing.
+
+| Email | It means | Do |
+|---|---|---|
+| `processerrors` | One attempt of `process` failed. It may still succeed in one of its two retries | Read the log of the function, wait some minutes and look at the queue. Empty means a retry succeeded |
+| `processfailed` | `sqs-useast2-fndtrack-process-dlq-org` holds at least one S3 event | Reprocess every message and empty the queue |
+
+Limits of the notices. `processfailed` sends one email and stays in ALARM while a message is there. `processerrors`
+returns to OK some minutes after the last failure; a failure while it is in ALARM sends nothing, and a throttled event
+that expires counts in neither as a new error. So after any of the two emails, look at the whole queue.
+
+A message **expires after 14 days**. The report stays in the bucket (365 days), but nobody is told again. To reprocess
+without a message, write `event.json` by hand with the key of the report, then invoke as below:
+`{"Records":[{"s3":{"object":{"key":"reports/<repository_id>/<tool>/<order>.json.gz"}}}]}`
+
+## Reprocess from the failure queue (not tested)
+
+```bash
+url=$(aws sqs get-queue-url --queue-name sqs-useast2-fndtrack-process-dlq-org --query QueueUrl --output text)
+aws sqs receive-message --queue-url "$url" --visibility-timeout 300 --output json > message.json
+jq -r '.Messages[0].Body' message.json > event.json
+aws lambda invoke --function-name fnc-useast2-fndtrack-process-org --invocation-type Event \
+  --cli-binary-format raw-in-base64-out --payload file://event.json out.json
+```
+
+Check the log of the function. Only when it succeeded, delete the message (`aws sqs delete-message` with its receipt
+handle) and the three local files. If a newer report of the same repository and tool was processed first, this one
+counts as late: it does not change the dates already recorded.
+
+## A pending report that expired (not tested)
+
+A scan that was interrupted half written stays marked as pending in its stream, and every later scan of that stream
+reads its report first. If it stays so for 365 days the lifecycle deletes the report, and **the stream is blocked until
+an operator acts**.
+
+- How it is noticed: every report of one repository and tool fails, `processerrors` and `processfailed` send their
+  emails, and the log says `not_processed` with `StoreUnavailableError`. Other streams keep working.
+- What to check: the key in the queue message gives repository and tool. With the break-glass role, read the item
+  `PK = STATE`, `SK = <repository_id>#<tool>` and its `pending.order`; then look whether
+  `reports/<repository_id>/<tool>/<that order>.json.gz` is still in the bucket. If it is, the cause is another one.
+
+## Recovery of the table (not tested)
+
+Point-in-time recovery keeps 35 days. A restore always makes a **new table**, without the resource policy, point-in-time
+recovery, deletion protection or tags: **add them before using it**.
+
+1. Set the limit of the reception to 0 (below), so that nothing new is processed.
+2. Save the policy of the current table: `aws dynamodb get-resource-policy --resource-arn <table ARN>`.
+3. Restore with the break-glass role to `tb-useast2-fndtrack-history-restore-org`:
+   `aws dynamodb restore-table-to-point-in-time`.
+4. At once, add the policy to the new table, with its ARN and the ARN of its indexes.
+5. Compare. To put the data back, copy the wanted items into the current table with an operator role that the policy
+   admits for writes (by default none: change the policy in a reviewed pull request). Do not delete the current table:
+   CloudFormation owns it.
+6. Delete the restored table when done.
+
+## Cut the reception (not tested)
+
+To stop abuse, set the limit of the stage to 0. Every request then gets 429.
+
+```bash
+aws apigatewayv2 update-stage --api-id <id of apig-useast2-fndtrack-ingest-org> --stage-name '$default' \
+  --default-route-settings ThrottlingRateLimit=0,ThrottlingBurstLimit=0
+```
+
+To open it again, use `ThrottlingRateLimit=2,ThrottlingBurstLimit=50`. A deployment that does not change the stage
+leaves the 0 in place. The sending step of each pilot retries and then warns; the next run sends the state again.
+
+## Remove an object or empty a bucket (not tested)
+
+Only to remove the system, or a report that must not exist. **It cannot be undone.** The bucket policy lets no
+principal delete objects (statement `DenyDeleteObjects`), so the policy changes first, by deployment.
+
+1. In a pull request, remove the statement `DenyDeleteObjects` from `templates/core.yaml` and its two rows
+   (`s3:DeleteObject`) from `tests/test_core_template.py`. Merge, `deploy`, `apply`.
+2. Delete the object with all its versions, or use "Empty" for the whole bucket.
+3. At once, revert the pull request and deploy again.
+
+With the stack already deleted, the retained policy is edited by hand in the console.
+The lifecycle rules are not affected by that statement: reports leave after 365 days on their own.
+
+## Known limits
+
+- A change of the budget notices (80 % or 100 %) replaces the budget, and its fixed name collides: change the name in
+  the same edit.
+- Whoever can read the function configuration sees the names of the private repositories.
+- CloudFormation does not detect drift in the table policy: after each deployment compare the output of
+  `aws dynamodb get-resource-policy` with the template.

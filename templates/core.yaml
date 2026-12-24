@@ -1,0 +1,1003 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Findings tracker, core stack (us-east-2): history table, reports and access log buckets, reception API, reception and
+  processing functions, failure queue, alerts and budget. The table and the buckets are created in their final shape.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Address that receives the alarms and the budget notices
+    NoEcho: true
+    AllowedPattern: "^[^@ ]+@[^@ ]+[.][^@ ]+$"
+  SecOpsRoleSuffix:
+    Type: String
+    Description: Suffix of the IAM role that Identity Center creates for the SecOps permission set in this account
+    NoEcho: true
+    AllowedPattern: "^[0-9a-f]{16}$"
+  BreakGlassRoleName:
+    Type: String
+    Description: Name of the break-glass role of the account baseline
+    NoEcho: true
+    AllowedPattern: "^[A-Za-z0-9_-]{1,64}$"
+  PrivateRepositoryNames:
+    Type: String
+    Description: JSON object that maps the numeric ID of each private repository to the name that the page shows
+    NoEcho: true
+    AllowedPattern: "^[{].*[}]$"
+  MonthlyBudgetUsd:
+    Type: Number
+    Description: Monthly cost budget of the project, in USD
+    MinValue: 1
+
+Resources:
+  # ---------------------------------------------------------------- History table
+  # Who can touch the items: design section 8. The policy denies and grants nothing. It does not deny the actions on
+  # the table itself, so CloudFormation can still change and delete it. A restored table does not carry this policy.
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # AWS managed key of DynamoDB
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 35
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: G1PK, AttributeType: S}
+        - {AttributeName: G1SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema:
+            - {AttributeName: G1PK, KeyType: HASH}
+            - {AttributeName: G1SK, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+      ResourcePolicy:
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Sid: DenyGetItem
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            # The report function reads one scan item: it does not query.
+            - Sid: DenyQuery
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyBatchRead
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:BatchGetItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyConditionCheck
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyFullRead
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:Scan
+                - dynamodb:PartiQLSelect
+                - dynamodb:SearchVectors
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyWriteItems
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+            # The history is written with PutItem only.
+            - Sid: DenyOtherWrites
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:PartiQLInsert
+                - dynamodb:PartiQLUpdate
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+            - Sid: DenyDeleteItems
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:PartiQLDelete
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+            - Sid: DenyCopies
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:CreateBackup
+                - dynamodb:ExportTableToPointInTime
+                - dynamodb:RestoreTableToPointInTime
+                - dynamodb:EnableKinesisStreamingDestination
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            # The state function reads the STATE partition and nothing else.
+            - Sid: DenyStateOtherPartitions
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnEquals:
+                  aws:PrincipalArn: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                ForAnyValue:StringNotEquals:
+                  dynamodb:LeadingKeys: [STATE]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # ---------------------------------------------------------------- Buckets
+  # SSE-S3: server access logs cannot be delivered to a bucket with SSE-KMS.
+  AccessLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub ["bckt-${R}-fndtrack-accesslogs-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  AccessLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref AccessLogBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowLogDelivery
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub ${AccessLogBucket.Arn}/reports-bucket/*
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+              ArnEquals:
+                aws:SourceArn: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt AccessLogBucket.Arn
+              - !Sub ${AccessLogBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    DependsOn:
+      - AccessLogBucketPolicy
+      - ProcessInvokePermission
+    Properties:
+      BucketName: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      # AWS managed key of S3, with bucket key
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      # An expired report leaves as an old version one day later. Old versions of the page last one day.
+      LifecycleConfiguration:
+        Rules:
+          - Id: reports-one-year
+            Status: Enabled
+            Prefix: reports/
+            ExpirationInDays: 365
+          - Id: old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogBucket
+        LogFilePrefix: reports-bucket/
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - {Name: prefix, Value: reports/}
+            Function: !GetAtt ProcessFunction.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # Kept with its bucket when the stack is deleted: without it the reports lose every denial.
+  # Design section 8, row by row. Explicit denials, so that no identity policy of the account opens the data. They
+  # cover object actions only: CloudFormation and the administrators still manage the bucket and this policy.
+  ReportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref ReportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # SecOps opens the page of stage 1 in the console; its permission set reads no object by itself.
+          - Sid: AllowSecOpsSummary
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
+            Action: s3:GetObject
+            Resource: !Sub ${ReportsBucket.Arn}/summary/*
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ReportsBucket.Arn
+              - !Sub ${ReportsBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          # Each direction: the whole bucket, then each prefix. No NotResource: it would also match the bucket
+          # itself, and s3:PutObject* would then deny s3:PutObjectLockConfiguration to CloudFormation.
+          - Sid: DenyReadBucket
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:GetObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+          - Sid: DenyReadReports
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:GetObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/reports/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+          - Sid: DenyReadSummary
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:GetObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/summary/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+          - Sid: DenyWriteBucket
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:PutObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          - Sid: DenyWriteReports
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:PutObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/reports/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          - Sid: DenyWriteSummary
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:PutObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/summary/*
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          # "Create only": a report is written once, with If-None-Match, so it does not depend on the code alone.
+          - Sid: DenyOverwriteReports
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub ${ReportsBucket.Arn}/reports/*
+            Condition:
+              "Null":
+                s3:if-none-match: "true"
+          # No principal deletes objects, on purpose without a condition: it covers object actions only, so the
+          # administrators can still change this policy, and the lifecycle rule does not pass through it.
+          - Sid: DenyDeleteObjects
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:DeleteObject*
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/*
+          # Replication writes past "create only". Without a condition for the same reason: nothing replicates here.
+          - Sid: DenyReplicaWrites
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:ReplicateObject
+              - s3:ReplicateDelete
+            Resource:
+              - !Sub ${ReportsBucket.Arn}/*
+
+  # ---------------------------------------------------------------- Functions: one role and log group each
+  # The list of repositories lives outside src/backend: this layer carries config/ to /opt, with no build script.
+  RegistryLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub ["lyr-${R}-fndtrack-registry-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: List of registered repositories (config/repositories.json)
+      ContentUri: ../config/
+      CompatibleRuntimes: [python3.14]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete
+
+  # Who sent and who was rejected: kept when the stack is deleted.
+  IngestLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ProcessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  IngestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the reception function
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CreateReports
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/reports/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt IngestLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ProcessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the processing function
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadReports
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/reports/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: WriteSummary
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/summary/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              # No delete: the history is append-only. A transaction needs only the actions of its items.
+              - Sid: History
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                  - dynamodb:PutItem
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: FailureQueue
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  - !GetAtt ProcessDeadLetterQueue.Arn
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ProcessLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # No reserved concurrency: the account limit does not allow it.
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Receives one report of a registered repository (POST /v1/reports)
+      CodeUri: ../src/backend/
+      Handler: services.ingest.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt IngestRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref IngestLogGroup
+      Environment:
+        Variables:
+          REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REGISTRY_FILE: /opt/repositories.json
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  ProcessFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Compares each stored report with the history
+      CodeUri: ../src/backend/
+      Handler: services.process.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt ProcessRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ProcessLogGroup
+      # A throttled event waits up to six hours; after two failed retries it goes to the queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 21600
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt ProcessDeadLetterQueue.Arn
+      Environment:
+        Variables:
+          REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REGISTRY_FILE: /opt/repositories.json
+          HISTORY_TABLE: !Ref HistoryTable
+          PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # The bucket is named, not referenced: the bucket depends on this permission.
+  ProcessInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProcessFunction
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+
+  ProcessDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub ["sqs-${R}-fndtrack-process-dlq-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ProcessDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ProcessDeadLetterQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:*
+            Resource: !GetAtt ProcessDeadLetterQueue.Arn
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- Reception API
+  # The AWS address stays until the own address: the pilots send to it (design section 10).
+  IngestApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ["apig-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      ProtocolType: HTTP
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # The token of GitHub Actions: signature, issuer, audience and dates are checked before any code runs.
+  IngestAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref IngestApi
+      Name: !Sub ["apiga-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AuthorizerType: JWT
+      IdentitySource: [$request.header.Authorization]
+      JwtConfiguration:
+        Issuer: https://token.actions.githubusercontent.com
+        Audience:
+          - nubesegura-findings-tracker
+
+  IngestIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref IngestApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt IngestFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  IngestRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref IngestApi
+      RouteKey: POST /v1/reports
+      AuthorizationType: JWT
+      AuthorizerId: !Ref IngestAuthorizer
+      Target: !Sub integrations/${IngestIntegration}
+
+  IngestPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref IngestFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${IngestApi}/*/POST/v1/reports
+
+  # Keeps the rejections of the gateway: kept when the stack is deleted.
+  IngestAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["lg-${R}-fndtrack-ingest-access-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  IngestStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: IngestRoute
+    Properties:
+      ApiId: !Ref IngestApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 50
+      AccessLogSettings:
+        DestinationArn: !GetAtt IngestAccessLogGroup.Arn
+        # No token, header or body. A rejected token leaves the repository empty.
+        Format: >-
+          {"requestId":"$context.requestId","time":"$context.requestTime","route":"$context.routeKey",
+          "status":"$context.status","repositoryId":"$context.authorizer.claims.repository_id",
+          "latency":"$context.responseLatency","sourceIp":"$context.identity.sourceIp",
+          "authorizerError":"$context.authorizer.error","integrationError":"$context.integrationErrorMessage"}
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # ---------------------------------------------------------------- Alerts and cost
+  # Not encrypted: an alarm cannot publish with the AWS managed key, and the notices carry
+  # no findings. A key of its own would be a fixed cost.
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ["sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowAlarmsAndBudget
+            Effect: Allow
+            Principal:
+              Service:
+                - cloudwatch.amazonaws.com
+                - budgets.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - sns:Publish
+              - sns:Subscribe
+            Resource: !Ref AlertTopic
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # The mailbox has to confirm it once.
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  ProcessFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-processfailed-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: A report was not processed. Reprocess it from the failure queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ProcessDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # The queue alarm stays in ALARM while one message is there; this one gives notice of a later failure. While it is
+  # in ALARM itself it sends nothing again.
+  ProcessErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-processerrors-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: An attempt to process a report failed. See the log of the function and the failure queue.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  IngestFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-ingest5xx-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The reception answered 5xx three times or more in five minutes.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref IngestApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  IngestCallsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-ingestcalls-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: More than 500 requests to the reception in one hour. See its access log.
+      Namespace: AWS/ApiGateway
+      MetricName: Count
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref IngestApi
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 500
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # It needs the cost allocation tag project-name, active in the management account. It warns, it stops nothing.
+  Budget:
+    Type: AWS::Budgets::Budget
+    DependsOn: AlertTopicPolicy
+    Properties:
+      Budget:
+        BudgetName: !Sub ["bdg-${R}-fndtrack-monthly-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+        CostFilters:
+          TagKeyValue:
+            - "user:project-name$nubesegura-findings-tracker"
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref AlertTopic
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref AlertTopic
+      ResourceTags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+# No bucket name, ARN or account ID: the deployment log of a public repository shows the outputs.
+Outputs:
+  ReceptionUrl:
+    Description: Value of the variable FINDINGS_INGEST_URL of each pilot
+    Value: !Sub https://${IngestApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1/reports

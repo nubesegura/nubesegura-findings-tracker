@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "tool": "checkov",
+  "tool_version": "0.0.0-sample",
+  "result": "failed",
+  "reason": "tool_error"
+}

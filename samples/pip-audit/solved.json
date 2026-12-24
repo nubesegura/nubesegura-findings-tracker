@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "tool": "pip-audit",
+  "tool_version": "0.0.0-sample",
+  "result": "ok",
+  "targets": [
+    {
+      "path": "requirements.txt",
+      "packages": 3
+    }
+  ],
+  "findings": [
+    {
+      "file": "requirements.txt",
+      "name": "sample-other-package",
+      "version": "2.0.0",
+      "id": "PYSEC-0000-0002",
+      "aliases": [
+        "GHSA-fake-fake-0002"
+      ],
+      "fix_versions": [
+        "9.9.9"
+      ]
+    }
+  ],
+  "not_evaluated": [],
+  "not_scanned": []
+}

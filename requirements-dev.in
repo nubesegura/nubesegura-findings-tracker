@@ -1,0 +1,20 @@
+# Versions of the local and CI checks (Python 3.14). Flutter and Python versions are in scripts/ci_local.sh.
+# requirements-dev.txt is the lock with hashes of this file. cfn-lint is coupled to aws-sam-cli, which pins its range:
+# move both together.
+# Regenerate, in the root, on Linux with Python 3.14, after the lock of src/backend:
+#   pip-compile --allow-unsafe --generate-hashes --pip-args="--only-binary=:all: --no-binary=actionlint-py" --strip-extras requirements-dev.in
+# actionlint-py is the only source package: it publishes no wheel (its build downloads the actionlint binary and checks it).
+-r src/backend/requirements.in
+ruff==0.17.6
+mypy==2.4.1
+import-linter==2.16
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-timeout==2.4.0
+moto[dynamodb,s3]==5.2.7
+jsonschema==4.26.0
+types-jsonschema==4.26.0.20261006
+aws-sam-cli==1.174.1
+cfn-lint==1.58.0
+actionlint-py==1.7.12.25
+shellcheck-py==0.11.0.1

@@ -1,0 +1,297 @@
+"""Processing of one stored report: compare it with the history of its stream and write the changes (design 4).
+
+Safe to repeat and to run twice at once. The history admits a write only if nobody else wrote the stream since it was
+read; the loser reads again and calculates again. A scan that needs several writes leaves its stream marked with what it
+takes to calculate the same changes again, and whoever comes next finishes it first. The order of the last processed
+scan moves in the last write.
+"""
+
+import zlib
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from types import MappingProxyType
+from typing import Protocol
+
+from findings_tracker.domain.history import Change, Finding, Outcome, Scan, ScanRecord, StreamState, plan_scan
+from findings_tracker.domain.registry import Registry
+from findings_tracker.domain.report import (
+    MAX_OPEN_BYTES,
+    METADATA_COMMIT,
+    METADATA_RECEIVED_AT,
+    FailureReason,
+    Report,
+    ReportError,
+    ScanOrder,
+    Severity,
+    Tool,
+    parse_report,
+    parse_report_key,
+    report_key,
+)
+
+# Each failed attempt means that somebody else wrote the stream in the meantime.
+MAX_ATTEMPTS = 10
+_GZIP_FORMAT = 16 + zlib.MAX_WBITS
+
+
+class ConflictError(Exception):
+    """Another execution wrote the stream since it was read."""
+
+
+class ItemTooLargeError(Exception):
+    """A finding of this scan does not fit in the history. Nothing of the write was stored."""
+
+
+class ContendedError(Exception):
+    """The stream changed at every attempt; the event has to be delivered again."""
+
+
+class IdentityVersionError(Exception):
+    """The stream was written with identities of another version. It needs a migration (design 4.7) before any write."""
+
+
+class UnknownKeyError(Exception):
+    """The object is not a report."""
+
+
+@dataclass(frozen=True)
+class Stream:
+    """The scans of one tool on one repository."""
+
+    repository_key: str
+    tool: Tool
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A scan that is being written. With the stored report, it gives the same changes again."""
+
+    order: ScanOrder
+    at: datetime
+    commit: str
+    allow_empty: bool
+
+
+@dataclass(frozen=True)
+class StreamRecord:
+    """What the history keeps about a stream. `version` grows with each write that moves it."""
+
+    version: int = 0
+    state: StreamState = field(default_factory=StreamState)
+    pending: Pending | None = None
+    last_scan: ScanRecord | None = None
+    open_by_severity: Mapping[Severity | None, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StoredFinding:
+    finding: Finding
+    # The last scan that wrote it, and what it was before that scan if it was pending; `None` for a new one.
+    written_by: ScanOrder
+    before: Finding | None = None
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    record: StreamRecord
+    findings: tuple[StoredFinding, ...]
+
+
+@dataclass(frozen=True)
+class Update:
+    """What one scan changes and has not been stored yet."""
+
+    pending: Pending
+    changes: Sequence[Change]
+    scan: ScanRecord
+    state: StreamState
+    open_by_severity: Mapping[Severity | None, int]
+
+
+class History(Protocol):
+    def read(self, stream: Stream) -> Snapshot:
+        """The stream and all its findings, with consistent reads."""
+
+    def records(self) -> Mapping[Stream, StreamRecord]:
+        """Every stream, without its findings, with consistent reads."""
+
+    def write(self, stream: Stream, read: StreamRecord, update: Update) -> None:
+        """Store the update and move the order mark in the last step. Raises `ConflictError` or `ItemTooLargeError`."""
+
+    def record_late(self, stream: Stream, scan: ScanRecord) -> bool:
+        """Keep a scan that changes nothing. `False` when that scan is already recorded."""
+
+
+@dataclass(frozen=True)
+class StoredReport:
+    body: bytes
+    metadata: Mapping[str, str]
+
+
+class Reports(Protocol):
+    def read(self, key: str) -> StoredReport: ...
+
+
+class ReadScan(Protocol):
+    def __call__(self, report: Report, allow_empty: frozenset[Tool]) -> Scan: ...
+
+
+@dataclass(frozen=True)
+class Result:
+    stream: Stream
+    order: ScanOrder
+    outcome: Outcome
+    reason: FailureReason | None = None
+    changes: int = 0
+
+
+def as_before(
+    findings: Sequence[StoredFinding], pending: ScanOrder | None
+) -> tuple[list[Finding], dict[object, Finding]]:
+    """The findings as they were before the pending scan, and what that scan already wrote, by key."""
+    before: list[Finding] = []
+    applied: dict[object, Finding] = {}
+    for item in findings:
+        if item.written_by != pending:
+            before.append(item.finding)
+            continue
+        applied[item.finding.key] = item.finding
+        if item.before:
+            before.append(item.before)
+    return before, applied
+
+
+def _open(compressed: bytes) -> bytes:
+    """The stored gzip, never expanded beyond the limit of an open report."""
+    stream = zlib.decompressobj(_GZIP_FORMAT)
+    try:
+        opened = stream.decompress(compressed, MAX_OPEN_BYTES + 1)
+    except zlib.error:
+        raise ReportError(FailureReason.BAD_GZIP) from None
+    if len(opened) > MAX_OPEN_BYTES:
+        raise ReportError(FailureReason.TOO_LARGE)
+    if not stream.eof:
+        raise ReportError(FailureReason.BAD_GZIP)
+    return opened
+
+
+class Process:
+    def __init__(
+        self,
+        registry: Registry,
+        reports: Reports,
+        history: History,
+        read_scan: ReadScan,
+        new_id: Callable[[], str],
+        publish: Callable[[], None] = lambda: None,
+    ) -> None:
+        """`publish` runs after each handled report, repeated ones included (design 6)."""
+        self._registry = registry
+        self._reports = reports
+        self._history = history
+        self._read_scan = read_scan
+        self._new_id = new_id
+        self._publish = publish
+
+    def __call__(self, key: str) -> Result:
+        parsed = parse_report_key(key)
+        if parsed is None:
+            raise UnknownKeyError
+        repository_key, tool, order = parsed
+        result = self._handle(Stream(repository_key, tool), order)
+        self._publish()
+        return result
+
+    def _handle(self, stream: Stream, order: ScanOrder) -> Result:
+        for _ in range(MAX_ATTEMPTS):
+            snapshot = self._history.read(stream)
+            pending = snapshot.record.pending
+            try:
+                if pending:
+                    # An interrupted scan goes first, also when this report is another one.
+                    finished = self._apply(stream, snapshot, pending, self._report(stream, pending.order))
+                    if pending.order == order:
+                        return finished
+                    continue
+                last = snapshot.record.state.last_order
+                if last == order:
+                    return Result(stream, order, Outcome.REPEATED)
+                stored = self._report(stream, order)
+                at = datetime.fromisoformat(stored.metadata[METADATA_RECEIVED_AT])
+                commit = stored.metadata[METADATA_COMMIT]
+                if last and order < last:
+                    return self._late(stream, order, at, commit, stored)
+                pending = Pending(order, at, commit, self._allows_empty(stream))
+                return self._apply(stream, snapshot, pending, stored)
+            except ConflictError:
+                continue
+        raise ContendedError
+
+    def _report(self, stream: Stream, order: ScanOrder) -> StoredReport:
+        return self._reports.read(report_key(stream.repository_key, stream.tool, order))
+
+    def _allows_empty(self, stream: Stream) -> bool:
+        """A repository that left the list is processed without the allowance: an empty scan then changes nothing."""
+        return any(
+            repository.stream_key == stream.repository_key and stream.tool in repository.allow_empty
+            for repository in self._registry.repositories
+        )
+
+    def _scan(self, stream: Stream, stored: StoredReport, allow_empty: bool) -> Scan:
+        """A report that cannot be read is a failed scan (criterion 1.4)."""
+        try:
+            report = parse_report(_open(stored.body), stream.tool)
+        except ReportError as error:
+            return Scan(stream.tool, None, error.reason)
+        return self._read_scan(report, frozenset({stream.tool}) if allow_empty else frozenset())
+
+    def _late(self, stream: Stream, order: ScanOrder, at: datetime, commit: str, stored: StoredReport) -> Result:
+        scan = self._scan(stream, stored, self._allows_empty(stream))
+        record = ScanRecord(order, at, commit, scan.tool_version, Outcome.LATE, scan.failure)
+        recorded = self._history.record_late(stream, record)
+        return Result(stream, order, Outcome.LATE if recorded else Outcome.REPEATED, scan.failure)
+
+    def _apply(self, stream: Stream, snapshot: Snapshot, pending: Pending, stored: StoredReport) -> Result:
+        """Calculate the changes from the findings as they were before this scan, and write those still missing."""
+        base, applied = as_before(snapshot.findings, pending.order)
+        scan = self._scan(stream, stored, pending.allow_empty)
+        plan = plan_scan(
+            scan,
+            stream=snapshot.record.state,
+            findings=base,
+            order=pending.order,
+            commit=pending.commit,
+            at=pending.at,
+            new_id=self._new_id,
+            # The severity of the vulnerabilities (design 5) comes in here.
+            vulnerability_severities=MappingProxyType({}),
+        )
+        assert plan.scan and plan.stream  # noqa: S101 - the order is newer than the last one
+        after = {finding.key: finding for finding in base}
+        after |= {change.finding.key: change.finding for change in plan.changes}
+        totals = Counter(f.severity for f in (after | {f.key: f for f in applied.values()}).values() if f.is_open)
+        changes = [change for change in plan.changes if change.finding.key not in applied]
+        update = Update(pending, changes, plan.scan, plan.stream, totals)
+        try:
+            self._history.write(stream, snapshot.record, update)
+        except ItemTooLargeError:
+            update = self._too_large(snapshot, update)
+            self._history.write(stream, snapshot.record, update)
+        return Result(stream, pending.order, update.scan.outcome, update.scan.reason, len(update.changes))
+
+    def _too_large(self, snapshot: Snapshot, update: Update) -> Update:
+        """Nothing was stored: the scan fails as a whole, so that its stream does not stay blocked."""
+        pending = update.pending
+        scan = ScanRecord(
+            pending.order,
+            pending.at,
+            pending.commit,
+            update.scan.tool_version,
+            Outcome.FAILED,
+            FailureReason.TOO_LARGE,
+        )
+        state = StreamState(pending.order, snapshot.record.state.last_success_at)
+        totals = Counter(item.finding.severity for item in snapshot.findings if item.finding.is_open)
+        return Update(pending, (), scan, state, totals)

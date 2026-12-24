@@ -1,0 +1,527 @@
+"""The report that a sending step sends: the contract of reception, processing and storage.
+
+The shapes below are the only definition of the contract. The code validates with them, and `schemas/report.schema.json`
+is their published form (`report_schema`); a test fails when both differ. A report never says who sent it, which commit
+it is or when: the reception takes that from the verified token and keeps it next to the stored object.
+"""
+
+import json
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Literal, NotRequired, TypedDict, cast
+
+SCHEMA_VERSION = 1
+MAX_COMPRESSED_BYTES = 3 * 1024 * 1024
+MAX_OPEN_BYTES = 20 * 1024 * 1024
+# The audience of the token of GitHub Actions: the sending step asks for it and the reception requires it.
+AUDIENCE = "nubesegura-findings-tracker"
+# The request names its tool outside the body, so that a body that cannot be read still marks one scan as failed.
+TOOL_PARAMETER = "tool"
+# Metadata of the stored object. The repository, the tool and the order are in its key.
+METADATA_COMMIT = "commit"
+METADATA_RUN_ID = "run-id"
+METADATA_RECEIVED_AT = "received-at"
+
+
+class Tool(StrEnum):
+    CHECKOV = "checkov"
+    PIP_AUDIT = "pip-audit"
+    GITLEAKS = "gitleaks"
+
+
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class FailureReason(StrEnum):
+    """Why a scan failed: the closed list of the report, of the failed mark and of a refusal."""
+
+    # Found by the sending step.
+    TOOL_ERROR = "tool_error"
+    TIMEOUT = "timeout"
+    SETUP_FAILED = "setup_failed"
+    FILE_NOT_AUDITED = "file_not_audited"
+    VALUE_UNREADABLE = "value_unreadable"
+    # Found by the sending step or by the portal.
+    EMPTY_SCOPE = "empty_scope"
+    TOO_LARGE = "too_large"
+    # Found by the portal.
+    BAD_GZIP = "bad_gzip"
+    BAD_JSON = "bad_json"
+    BAD_SCHEMA = "bad_schema"
+    UNSUPPORTED_TOOL = "unsupported_tool"
+    UNREDACTED_VALUE = "unredacted_value"
+
+
+class ReportError(Exception):
+    """A refused report: a closed code and a field path of `FIELD_PATHS`, never a value or an unknown name."""
+
+    def __init__(self, reason: FailureReason, path: str = "$") -> None:
+        super().__init__(f"{reason} at {path}")
+        self.reason = reason
+        self.path = path
+
+
+class ShapeError(Exception):
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
+
+
+class Kind(StrEnum):
+    """What a text is, for the check of secret values: the randomness limit applies only to `TEXT`."""
+
+    COMMIT = "commit"
+    PATH = "path"
+    IDENTIFIER = "identifier"
+    TEXT = "text"
+
+
+_CONTROL = r"[\x00-\x1f\x7f\ud800-\udfff]"
+_OUTSIDE_THE_REPOSITORY = rf"{_CONTROL}|^/|(^|/)\.\.(/|$)"
+
+
+def _child(path: str, name: str) -> str:
+    return name if path == "$" else f"{path}.{name}"
+
+
+@dataclass(frozen=True)
+class Text:
+    kind: Kind = Kind.IDENTIFIER
+    max_length: int = 1024
+    forbidden: str = _CONTROL
+    min_length: int = 1
+
+    def check(self, value: object, path: str) -> None:
+        if not (isinstance(value, str) and self.min_length <= len(value) <= self.max_length):
+            raise ShapeError(path)
+        if re.search(self.forbidden, value):
+            raise ShapeError(path)
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "type": "string",
+            "minLength": self.min_length,
+            "maxLength": self.max_length,
+            "not": {"pattern": self.forbidden},
+        }
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        yield path, self.kind, value
+
+
+@dataclass(frozen=True)
+class Number:
+    minimum: int = 0
+    maximum: int = 10_000_000
+
+    def check(self, value: object, path: str) -> None:
+        if type(value) is not int or not self.minimum <= value <= self.maximum:
+            raise ShapeError(path)
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "integer", "minimum": self.minimum, "maximum": self.maximum}
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        yield from ()
+
+
+@dataclass(frozen=True)
+class Choice:
+    values: tuple[str | int, ...]
+
+    def check(self, value: object, path: str) -> None:
+        if not any(type(value) is type(allowed) and value == allowed for allowed in self.values):
+            raise ShapeError(path)
+
+    def schema(self) -> dict[str, Any]:
+        return {"const": self.values[0]} if len(self.values) == 1 else {"enum": list(self.values)}
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        yield from ()
+
+
+@dataclass(frozen=True)
+class ListOf:
+    item: Shape
+
+    def check(self, value: object, path: str) -> None:
+        if not isinstance(value, list):
+            raise ShapeError(path)
+        for element in value:
+            self.item.check(element, f"{path}[]")
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "array", "items": self.item.schema()}
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+        yield from self.item.paths(f"{path}[]")
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        for element in value:
+            yield from self.item.texts(element, f"{path}[]")
+
+
+@dataclass(frozen=True)
+class Record:
+    """An object with these fields and no other."""
+
+    fields: Mapping[str, Shape]
+    optional: frozenset[str] = field(default_factory=frozenset)
+
+    def check(self, value: object, path: str) -> None:
+        if not isinstance(value, dict) or not value.keys() <= self.fields.keys():
+            raise ShapeError(path)
+        for name, shape in self.fields.items():
+            if name in value:
+                shape.check(value[name], _child(path, name))
+            elif name not in self.optional:
+                raise ShapeError(_child(path, name))
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [name for name in self.fields if name not in self.optional],
+            "properties": {name: shape.schema() for name, shape in self.fields.items()},
+        }
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+        for name, shape in self.fields.items():
+            yield from shape.paths(_child(path, name))
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        for name, shape in self.fields.items():
+            if name in value:
+                yield from shape.texts(value[name], _child(path, name))
+
+
+type Shape = Text | Number | Choice | ListOf | Record
+
+_PATH = Text(Kind.PATH, forbidden=_OUTSIDE_THE_REPOSITORY)
+_COMMIT = Text(Kind.COMMIT, max_length=40, min_length=40, forbidden=r"[^0-9a-f]")
+_ID = Text(max_length=256)
+_NAME = Text()
+_LINE = Number()
+_SCC_RULE = Text(max_length=256, forbidden=rf"^(?!SC-)|{_CONTROL}")
+
+
+def _ok(tool: Tool, fields: Mapping[str, Shape]) -> Record:
+    common: dict[str, Shape] = {
+        "schema_version": Choice((SCHEMA_VERSION,)),
+        "tool": Choice((tool.value,)),
+        "tool_version": Text(max_length=64),
+        "result": Choice(("ok",)),
+    }
+    return Record(common | dict(fields))
+
+
+SHAPES: Mapping[str, Record] = {
+    "CheckovReport": _ok(
+        Tool.CHECKOV,
+        {
+            "targets": ListOf(Record({"path": _PATH, "files": ListOf(_PATH), "results": Number()})),
+            "rules_run": ListOf(_ID),
+            "findings": ListOf(
+                Record(
+                    {
+                        "check_id": _ID,
+                        "check_name": Text(Kind.TEXT, max_length=512),
+                        "file_path": _PATH,
+                        "resource": _NAME,
+                        "status": Choice(("FAILED", "REJECTED-SKIP", "EXCEPTED")),
+                        "line": _LINE,
+                    }
+                )
+            ),
+            "severities": ListOf(Record({"check_id": _SCC_RULE, "severity": Choice(tuple(s.value for s in Severity))})),
+            "not_evaluated": ListOf(Record({"check_id": _ID, "file_path": _PATH, "resource": _NAME})),
+            "not_scanned": ListOf(_PATH),
+        },
+    ),
+    "PipAuditReport": _ok(
+        Tool.PIP_AUDIT,
+        {
+            "targets": ListOf(Record({"path": _PATH, "packages": Number()})),
+            "findings": ListOf(
+                Record(
+                    {
+                        "file": _PATH,
+                        "name": _ID,
+                        "version": _ID,
+                        "id": _ID,
+                        "aliases": ListOf(_ID),
+                        "fix_versions": ListOf(_ID),
+                    }
+                )
+            ),
+            "not_evaluated": ListOf(Record({"file": _PATH, "name": _ID})),
+            "not_scanned": ListOf(_PATH),
+        },
+    ),
+    "GitleaksReport": _ok(
+        Tool.GITLEAKS,
+        {
+            "targets": Record({"commits": Number(), "files": Number()}),
+            "findings": ListOf(
+                Record(
+                    {
+                        "rule_id": _ID,
+                        "file": _PATH,
+                        "line": _LINE,
+                        "commit": _COMMIT,
+                        "first_commit": _COMMIT,
+                        "value": Number(minimum=1),
+                        "scan": Choice(("history", "files")),
+                    }
+                )
+            ),
+            "exclusions": ListOf(Record({"commit": _COMMIT, "file": _PATH, "rule_id": _ID, "line": _LINE})),
+        },
+    ),
+    "FailedReport": Record(
+        {
+            "schema_version": Choice((SCHEMA_VERSION,)),
+            "tool": Choice(tuple(tool.value for tool in Tool)),
+            "tool_version": Text(max_length=64),
+            "result": Choice(("failed",)),
+            "reason": Choice(tuple(reason.value for reason in FailureReason)),
+        },
+        optional=frozenset({"tool_version"}),
+    ),
+}
+_OK_SHAPES = {Tool.CHECKOV: "CheckovReport", Tool.PIP_AUDIT: "PipAuditReport", Tool.GITLEAKS: "GitleaksReport"}
+FIELD_PATHS = frozenset(path for shape in SHAPES.values() for path in shape.paths("$"))
+
+
+class CheckovTarget(TypedDict):
+    path: str
+    files: list[str]
+    results: int
+
+
+class CheckovFinding(TypedDict):
+    check_id: str
+    check_name: str
+    file_path: str
+    resource: str
+    status: Literal["FAILED", "REJECTED-SKIP", "EXCEPTED"]
+    line: int
+
+
+class RuleSeverity(TypedDict):
+    check_id: str
+    severity: Literal["critical", "high", "medium", "low"]
+
+
+class CheckovNotEvaluated(TypedDict):
+    check_id: str
+    file_path: str
+    resource: str
+
+
+class CheckovReport(TypedDict):
+    schema_version: int
+    tool: Literal["checkov"]
+    tool_version: str
+    result: Literal["ok"]
+    targets: list[CheckovTarget]
+    rules_run: list[str]
+    findings: list[CheckovFinding]
+    severities: list[RuleSeverity]
+    not_evaluated: list[CheckovNotEvaluated]
+    not_scanned: list[str]
+
+
+class PipAuditTarget(TypedDict):
+    path: str
+    packages: int
+
+
+class PipAuditFinding(TypedDict):
+    file: str
+    name: str
+    version: str
+    id: str
+    aliases: list[str]
+    fix_versions: list[str]
+
+
+class PipAuditNotEvaluated(TypedDict):
+    file: str
+    name: str
+
+
+class PipAuditReport(TypedDict):
+    schema_version: int
+    tool: Literal["pip-audit"]
+    tool_version: str
+    result: Literal["ok"]
+    targets: list[PipAuditTarget]
+    findings: list[PipAuditFinding]
+    not_evaluated: list[PipAuditNotEvaluated]
+    not_scanned: list[str]
+
+
+class GitleaksTargets(TypedDict):
+    commits: int
+    files: int
+
+
+class GitleaksFinding(TypedDict):
+    rule_id: str
+    file: str
+    line: int
+    commit: str
+    first_commit: str
+    value: int
+    scan: Literal["history", "files"]
+
+
+class GitleaksExclusion(TypedDict):
+    commit: str
+    file: str
+    rule_id: str
+    line: int
+
+
+class GitleaksReport(TypedDict):
+    schema_version: int
+    tool: Literal["gitleaks"]
+    tool_version: str
+    result: Literal["ok"]
+    targets: GitleaksTargets
+    findings: list[GitleaksFinding]
+    exclusions: list[GitleaksExclusion]
+
+
+class FailedReport(TypedDict):
+    schema_version: int
+    tool: Literal["checkov", "pip-audit", "gitleaks"]
+    tool_version: NotRequired[str]
+    result: Literal["failed"]
+    reason: str
+
+
+type Report = CheckovReport | PipAuditReport | GitleaksReport | FailedReport
+
+
+def _refuse_constant(_: str) -> None:
+    raise ValueError
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError
+    return found
+
+
+def load_json(data: bytes) -> object:
+    """Strict JSON: UTF-8, no repeated keys, no NaN or Infinity. Raises `ValueError` without the content."""
+    try:
+        loaded: object = json.loads(
+            data.decode("utf-8"), parse_constant=_refuse_constant, object_pairs_hook=_unique_keys
+        )
+    except ValueError, RecursionError:
+        raise ValueError("not strict JSON") from None
+    return loaded
+
+
+def parse_report(data: bytes, tool: Tool) -> Report:
+    """The report of an open (not compressed) body, sent for `tool`."""
+    if len(data) > MAX_OPEN_BYTES:
+        raise ReportError(FailureReason.TOO_LARGE)
+    try:
+        loaded = load_json(data)
+    except ValueError:
+        raise ReportError(FailureReason.BAD_JSON) from None
+    if not isinstance(loaded, dict):
+        raise ReportError(FailureReason.BAD_SCHEMA)
+    if not isinstance(loaded.get("tool"), str):
+        raise ReportError(FailureReason.BAD_SCHEMA, "tool")
+    if loaded["tool"] != tool.value:
+        raise ReportError(FailureReason.UNSUPPORTED_TOOL, "tool")
+    shape = SHAPES["FailedReport" if loaded.get("result") == "failed" else _OK_SHAPES[tool]]
+    try:
+        shape.check(loaded, "$")
+    except ShapeError as error:
+        raise ReportError(FailureReason.BAD_SCHEMA, error.path) from None
+    return cast("Report", loaded)
+
+
+def failed_mark(tool: Tool, reason: FailureReason) -> bytes:
+    """What is stored in place of a report that was refused."""
+    mark = {"schema_version": SCHEMA_VERSION, "tool": tool.value, "result": "failed", "reason": reason.value}
+    return json.dumps(mark).encode()
+
+
+def text_fields(report: Report) -> Iterator[tuple[str, Kind, str]]:
+    """Every free text of a parsed report, with its field path and kind (fixed words of the contract are left out)."""
+    shape = SHAPES["FailedReport" if report["result"] == "failed" else _OK_SHAPES[Tool(report["tool"])]]
+    return shape.texts(report, "$")
+
+
+def is_empty_scope(report: Report, allow_empty: frozenset[Tool]) -> bool:
+    """Whether an `ok` report looked at nothing, so it proves nothing. Gitleaks can never be empty."""
+    if report["result"] == "failed":
+        return False
+    if report["tool"] == "gitleaks":
+        return not (report["targets"]["commits"] and report["targets"]["files"])
+    if Tool(report["tool"]) in allow_empty:
+        return False
+    if report["tool"] == "pip-audit":
+        return not report["targets"] or not all(target["packages"] for target in report["targets"])
+    folders = report["targets"]
+    return not all(folder["files"] for folder in folders) or not sum(folder["results"] for folder in folders)
+
+
+def report_schema() -> dict[str, Any]:
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Report of a sending step",
+        "$comment": "Generated from SHAPES of findings_tracker/domain/report.py; do not edit by hand.",
+        "oneOf": [shape.schema() for shape in SHAPES.values()],
+    }
+
+
+@dataclass(frozen=True, order=True)
+class ScanOrder:
+    """Order of the scans of one stream; its text sorts in the same way."""
+
+    epoch: int
+    run_number: int
+    run_attempt: int
+
+    def __str__(self) -> str:
+        return f"{self.epoch:04d}-{self.run_number:010d}-{self.run_attempt:04d}"
+
+
+_REPORT_KEY = re.compile(r"reports/(T?[0-9]+)/([a-z-]+)/([0-9]{4})-([0-9]{10})-([0-9]{4})\.json\.gz")
+
+
+def report_key(stream_key: str, tool: Tool, order: ScanOrder) -> str:
+    return f"reports/{stream_key}/{tool}/{order}.json.gz"
+
+
+def parse_report_key(key: str) -> tuple[str, Tool, ScanOrder] | None:
+    found = _REPORT_KEY.fullmatch(key)
+    if not found or found[2] not in {tool.value for tool in Tool}:
+        return None
+    return found[1], Tool(found[2]), ScanOrder(int(found[3]), int(found[4]), int(found[5]))

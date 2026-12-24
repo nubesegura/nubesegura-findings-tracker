@@ -1,0 +1,34 @@
+specs/
+ai-related-docs/
+.env
+.env.*
+!.env.example
+*.local
+__pycache__/
+.venv*/
+*.pem
+*.key
+credentials*.json
+*.tfstate*
+
+# Private keys and credential files
+*.p12
+*.pfx
+
+# Build and tool caches
+.aws-sam/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.import_linter_cache/
+.coverage
+node_modules/
+
+# Flutter build outputs and local website configuration (generated at deployment)
+src/frontend/.dart_tool/
+src/frontend/.flutter-plugins-dependencies
+src/frontend/build/
+src/frontend/coverage/
+src/frontend/test/**/failures/
+src/frontend/web/config.json
