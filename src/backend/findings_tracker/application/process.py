@@ -4,7 +4,8 @@ Safe to repeat and to run twice at once. The history admits a write only if nobo
 read; the loser reads again and calculates again. A scan that needs several writes leaves its stream marked with what it
 takes to calculate the same changes again, and whoever comes next finishes it first. The order of the last processed
 scan moves in the last write. The severity of a vulnerability comes from the answers of `application.severity`, which
-never stops a write.
+never stops a write. A stream written with another version of the identities moves to the current one first
+(`application.migrate`).
 """
 
 import zlib
@@ -12,9 +13,12 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from types import MappingProxyType
 from typing import Protocol
 
+from findings_tracker.application.migrate import IdentityVersionError, Move, StoredFinding, plan_migration
 from findings_tracker.application.severity import Round, Severities
+from findings_tracker.domain import identity
 from findings_tracker.domain.history import Change, Finding, Outcome, Scan, ScanRecord, StreamState, plan_scan
 from findings_tracker.domain.identity import PipAuditIdentity
 from findings_tracker.domain.registry import Registry
@@ -50,10 +54,6 @@ class ContendedError(Exception):
     """The stream changed at every attempt; the event has to be delivered again."""
 
 
-class IdentityVersionError(Exception):
-    """The stream was written with identities of another version. It needs a migration (design 4.7) before any write."""
-
-
 class UnknownKeyError(Exception):
     """The object is not a report."""
 
@@ -85,14 +85,7 @@ class StreamRecord:
     pending: Pending | None = None
     last_scan: ScanRecord | None = None
     open_by_severity: Mapping[Severity | None, int] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class StoredFinding:
-    finding: Finding
-    # The last scan that wrote it, and what it was before that scan if it was pending; `None` for a new one.
-    written_by: ScanOrder
-    before: Finding | None = None
+    identity_version: int = field(default_factory=lambda: identity.IDENTITY_VERSION)
 
 
 @dataclass(frozen=True)
@@ -124,6 +117,13 @@ class History(Protocol):
 
     def record_late(self, stream: Stream, scan: ScanRecord) -> bool:
         """Keep a scan that changes nothing. `False` when that scan is already recorded."""
+
+    def scans(self, stream: Stream) -> Sequence[ScanRecord]:
+        """Every scan received, in order."""
+
+    def migrate(self, stream: Stream, read: StreamRecord, moves: Sequence[Move], pending: Pending) -> None:
+        """Write each finding under its new key and mark the old one as replaced. The stream stays marked with
+        `pending`, and takes the current identity version in the last step. Raises `ConflictError`."""
 
 
 @dataclass(frozen=True)
@@ -201,8 +201,11 @@ class Process:
         new_id: Callable[[], str],
         severities: Severities,
         publish: Callable[[], None] = lambda: None,
+        older_identities: Mapping[int, ReadScan] = MappingProxyType({}),
     ) -> None:
-        """`publish` runs after each handled report, repeated ones included (design 6)."""
+        """`publish` runs after each handled report, repeated ones included (design 6). `older_identities` reads a
+        report with each earlier version of the identities that some stream may still have."""
+        self._older = older_identities
         self._severities = severities
         self._registry = registry
         self._reports = reports
@@ -230,6 +233,8 @@ class Process:
             try:
                 if pending:
                     # An interrupted scan goes first, also when this report is another one.
+                    if self._moved_identities(stream, snapshot, pending):
+                        continue
                     stored = self._report(stream, pending.order)
                     finished = self._apply(stream, snapshot, pending, stored, round_)
                     if pending.order == order:
@@ -244,10 +249,38 @@ class Process:
                 if last and order < last:
                     return self._late(stream, order, at, commit, stored)
                 pending = Pending(order, at, commit, self._allows_empty(stream))
+                if self._moved_identities(stream, snapshot, pending):
+                    continue
                 return self._apply(stream, snapshot, pending, stored, round_)
             except ConflictError:
                 continue
         raise ContendedError
+
+    def _moved_identities(self, stream: Stream, snapshot: Snapshot, pending: Pending) -> bool:
+        """Before the first write of a stream of an earlier version (design 4.7). `True` when it was moved: the stream
+        has to be read again, and is marked as writing the scan `pending`."""
+        record = snapshot.record
+        if record.identity_version == identity.IDENTITY_VERSION:
+            return False
+        read_old = self._older.get(record.identity_version)
+        if read_old is None:
+            raise IdentityVersionError
+
+        def reading(read_scan: ReadScan) -> Callable[[ScanOrder], Scan]:
+            return lambda order: self._scan(stream, self._report(stream, order), self._allows_empty(stream), read_scan)
+
+        moves = plan_migration(
+            snapshot.findings,
+            scans=self._history.scans(stream),
+            pending=pending.order,
+            at=pending.at,
+            last_success_at=record.state.last_success_at,
+            read_old=reading(read_old),
+            read_new=reading(self._read_scan),
+            version=identity.IDENTITY_VERSION,
+        )
+        self._history.migrate(stream, record, moves, pending)
+        return True
 
     def _report(self, stream: Stream, order: ScanOrder) -> StoredReport:
         return self._reports.read(report_key(stream.repository_key, stream.tool, order))
@@ -259,13 +292,13 @@ class Process:
             for repository in self._registry.repositories
         )
 
-    def _scan(self, stream: Stream, stored: StoredReport, allow_empty: bool) -> Scan:
+    def _scan(self, stream: Stream, stored: StoredReport, allow_empty: bool, read_scan: ReadScan | None = None) -> Scan:
         """A report that cannot be read is a failed scan (criterion 1.4)."""
         try:
             report = parse_report(_open(stored.body), stream.tool)
         except ReportError as error:
             return Scan(stream.tool, None, error.reason)
-        return self._read_scan(report, frozenset({stream.tool}) if allow_empty else frozenset())
+        return (read_scan or self._read_scan)(report, frozenset({stream.tool}) if allow_empty else frozenset())
 
     def _late(self, stream: Stream, order: ScanOrder, at: datetime, commit: str, stored: StoredReport) -> Result:
         scan = self._scan(stream, stored, self._allows_empty(stream))
@@ -278,6 +311,8 @@ class Process:
     ) -> Result:
         """Calculate the changes from the findings as they were before this scan, and write those still missing."""
         base, applied = as_before(snapshot.findings, pending.order)
+        # A solved finding that kept the key of an earlier version comes back as new (design 4.7).
+        base = [f for f in base if f.is_open or f.key.version == identity.IDENTITY_VERSION]
         scan = self._scan(stream, stored, pending.allow_empty)
         plan = plan_scan(
             scan,

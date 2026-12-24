@@ -6,7 +6,7 @@ Every write of a stream names the version that was read, so of two executions on
 
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any
 
@@ -15,22 +15,21 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from findings_tracker.application.migrate import Move, StoredFinding
 from findings_tracker.application.process import (
     ConflictError,
-    IdentityVersionError,
     ItemTooLargeError,
     Pending,
     Snapshot,
-    StoredFinding,
     Stream,
     StreamRecord,
     Update,
 )
 from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.application.severity import Answer
-from findings_tracker.domain.history import Change, Event, Finding, Outcome, ScanRecord, Status, StreamState
+from findings_tracker.domain import identity as identities
+from findings_tracker.domain.history import Change, Event, EventType, Finding, Outcome, ScanRecord, Status, StreamState
 from findings_tracker.domain.identity import (
-    IDENTITY_VERSION,
     Attributes,
     CheckovIdentity,
     FindingKey,
@@ -240,6 +239,7 @@ def _read_record(values: dict[str, Any]) -> StreamRecord:
             None if name == _NO_SEVERITY else Severity(name): int(count)
             for name, count in values["open_by_severity"].items()
         },
+        identity_version=int(values["identity_version"]),
     )
 
 
@@ -248,7 +248,7 @@ def _state_item(stream: Stream, record: StreamRecord) -> Item:
     return _state_key(stream) | _wire(
         {
             "version": record.version,
-            "identity_version": IDENTITY_VERSION,
+            "identity_version": record.identity_version,
             "last_order": str(state.last_order) if state.last_order else None,
             "last_success_at": _time(state.last_success_at),
             "pending": asdict(pending) | {"order": str(pending.order), "at": _time(pending.at)} if pending else None,
@@ -291,12 +291,7 @@ class DynamoHistory:
             findings = tuple(self._findings(stream))
         except (ClientError, BotoCoreError) as error:
             raise StoreUnavailableError from error
-        record = StreamRecord()
-        if "Item" in state:
-            values = _plain(state["Item"])
-            if values["identity_version"] != IDENTITY_VERSION:
-                raise IdentityVersionError
-            record = _read_record(values)
+        record = _read_record(_plain(state["Item"])) if "Item" in state else StreamRecord()
         return Snapshot(record, findings)
 
     def records(self) -> Mapping[Stream, StreamRecord]:
@@ -326,6 +321,8 @@ class DynamoHistory:
         for page in pages:
             for item in page["Items"]:
                 values = _plain(item)
+                if "replaced_by" in values:
+                    continue
                 before = values.get("before")
                 yield StoredFinding(
                     _read_finding(stream.tool, values),
@@ -349,11 +346,13 @@ class DynamoHistory:
         for number, chunk in enumerate(chunks, start=1):
             actions = [self._action(item) for item in chunk]
             if number == len(chunks):
-                closed = StreamRecord(version + 1, update.state, None, update.scan, update.open_by_severity)
+                closed = StreamRecord(
+                    version + 1, update.state, None, update.scan, update.open_by_severity, read.identity_version
+                )
                 actions.append(self._move(stream, version, closed))
                 actions.append(self._new(_scan_item(stream, update.scan)))
             elif number == 1 and not read.pending:
-                marked = StreamRecord(version + 1, read.state, update.pending, read.last_scan, read.open_by_severity)
+                marked = replace(read, version=version + 1, pending=update.pending)
                 actions.append(self._move(stream, version, marked))
                 version += 1
             else:
@@ -361,8 +360,59 @@ class DynamoHistory:
             self._transact(actions)
 
     def record_late(self, stream: Stream, scan: ScanRecord) -> bool:
+        return self._put_new(_scan_item(stream, scan))
+
+    def scans(self, stream: Stream) -> Sequence[ScanRecord]:
+        return [_read_scan_record(values) for values in self._items(_partition(stream), "R#")]
+
+    def events(self, finding_id: str) -> Sequence[Event]:
+        """The history of one finding, in order."""
+        return [
+            Event(
+                finding_id,
+                EventType(values["SK"].split("#")[2]),
+                _order(values["SK"].split("#")[1]),
+                datetime.fromisoformat(values["at"]),
+                values["commit"],
+                values["tool_version"],
+            )
+            for values in self._items(f"F#{finding_id}", "E#")
+        ]
+
+    def _items(self, partition: str, prefix: str) -> Iterator[dict[str, Any]]:
         try:
-            self._client.put_item(**self._new(_scan_item(stream, scan))["Put"])
+            pages = self._client.get_paginator("query").paginate(
+                TableName=self._table,
+                KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
+                ExpressionAttributeValues=_wire({":pk": partition, ":prefix": prefix}),
+                ConsistentRead=True,
+            )
+            for page in pages:
+                yield from map(_plain, page["Items"])
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
+
+    def seed(
+        self,
+        stream: Stream,
+        findings: Sequence[StoredFinding],
+        events: Sequence[tuple[Finding, Event]],
+        scans: Sequence[ScanRecord],
+        record: StreamRecord,
+    ) -> None:
+        """What a rebuild starts from, into its new table. Only what is not there is written, so that a seed that was
+        cut goes on and nothing that is there changes. The state goes last: without it, the seed runs again."""
+        items = [_finding_item(stream, Change(each.finding, None, None), each.written_by, False) for each in findings]
+        items += [_event_item(stream, finding, event) for finding, event in events]
+        items += [_scan_item(stream, scan) for scan in scans]
+        items.append(_state_item(stream, record))
+        for item in items:
+            self._put_new(item)
+
+    def _put_new(self, item: Item) -> bool:
+        """`False` when the item is there already."""
+        try:
+            self._client.put_item(**self._new(item)["Put"])
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 return False
@@ -370,6 +420,37 @@ class DynamoHistory:
         except BotoCoreError as error:
             raise StoreUnavailableError from error
         return True
+
+    def migrate(self, stream: Stream, read: StreamRecord, moves: Sequence[Move], pending: Pending) -> None:
+        """A new item and the mark on the old one share a transaction, and each transaction moves the stream."""
+        chunks = list(_chunks([self._moved(stream, move) for move in moves]))
+        version = read.version
+        for number, chunk in enumerate(chunks, start=1):
+            current = identities.IDENTITY_VERSION if number == len(chunks) else read.identity_version
+            record = replace(read, version=version + 1, pending=pending, identity_version=current)
+            actions = [self._moving(item) for item in chunk]
+            self._transact([*actions, self._move(stream, version, record)])
+            version += 1
+
+    def _moved(self, stream: Stream, move: Move) -> list[Item]:
+        old = _finding_item(stream, Change(move.old.finding, None, None), move.old.written_by, False)
+        # Without its index keys it is not listed; its events still find it, and it says where it went.
+        del old["G1PK"], old["G1SK"]
+        old["replaced_by"] = {"S": str(move.into)}
+        if not move.new:
+            return [old]
+        new = Change(move.new.finding, move.new.before, None)
+        return [_finding_item(stream, new, move.new.written_by, True), old]
+
+    def _moving(self, item: Item) -> dict[str, Any]:
+        unused = "replaced_by" if "replaced_by" in item else "PK"
+        return {
+            "Put": {
+                "TableName": self._table,
+                "Item": item,
+                "ConditionExpression": f"attribute_not_exists({unused})",
+            }
+        }
 
     def answer(self, identifier: str) -> Answer | None:
         try:

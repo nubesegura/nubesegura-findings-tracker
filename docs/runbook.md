@@ -209,6 +209,12 @@ recovery, deletion protection or tags: **add them before using it**.
    CloudFormation owns it.
 6. Delete the restored table when done.
 
+## Rebuild the history from the reports (not tested)
+
+For an error of rules found later there is a rebuild (`scripts/rebuild.py`), which applies the stored reports again into
+a new table. The creation, the policy and the permissions of that table are not defined yet, so **it must not be used on
+AWS**. For a loss or a bad write use the recovery above.
+
 ## Cut the reception (not tested)
 
 To stop abuse, set the limit of the stage to 0. Every request then gets 429.
