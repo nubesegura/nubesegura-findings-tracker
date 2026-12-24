@@ -1,7 +1,7 @@
 # Negative test of the reception: a pull request, or a branch that is not main, must be refused. It fails if it is not.
-# It runs on pull_request, never on pull_request_target. A pull request from a fork gets no token from GitHub, so only
-# the request without a token is checked there. Without the address of the reception the job shows as skipped.
-# No secrets, no environment, no AWS access. Removed before the first real report.
+# It runs on pull_request, never on pull_request_target. The address of the reception is a secret, which GitHub does not
+# give to a pull request of a fork or of Dependabot: the job is skipped there. In any other run, it fails without it.
+# One secret, no environment, no AWS access. Removed before the first real report.
 name: reception-negative
 
 on:
@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   rejected:
-    if: ${{ vars.FINDINGS_INGEST_URL != '' && github.ref != 'refs/heads/main' }}
+    if: >-
+      ${{ github.ref != 'refs/heads/main' && github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -33,6 +35,11 @@ jobs:
           python-version: "3.14"
       - name: Expect the reception to refuse this run
         env:
-          FINDINGS_INGEST_URL: ${{ vars.FINDINGS_INGEST_URL }}
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
         # A failed report: if it were accepted by mistake, it would change no finding.
-        run: python -I sender/send.py --expect-rejected checkov samples/checkov/failed.json
+        run: |
+          if [[ -z $FINDINGS_INGEST_URL ]]; then
+            echo "::error::The secret FINDINGS_INGEST_URL is missing."
+            exit 1
+          fi
+          python -I sender/send.py --expect-rejected checkov samples/checkov/failed.json

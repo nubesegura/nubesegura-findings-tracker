@@ -30,8 +30,17 @@ repository names into an issue, a pull request or a log.
    wait for the checks: this rule is what stops a merge with a failed one.
 5. Repository public, secret scanning with push protection, approval required for the workflows of every outside
    contributor, and default permissions of `GITHUB_TOKEN` read only (Settings, Actions, General).
-6. After the first deployment: variable of the repository `FINDINGS_INGEST_URL` (output `ReceptionUrl`, CloudFormation
-   console). Only the two test workflows use it.
+6. After the first deployment: secret of the repository `FINDINGS_INGEST_URL`, with the output `ReceptionUrl` of the
+   stack. It is a secret and not a variable because the logs of a public repository are public and show variables. Load
+   it through stdin, so that it is never printed, with the profile of the account of the stack:
+
+   ```bash
+   aws cloudformation describe-stacks --profile <profile> --region us-east-2 --stack-name <stack> \
+     --query "Stacks[0].Outputs[?OutputKey=='ReceptionUrl'].OutputValue" --output text |
+     gh secret set FINDINGS_INGEST_URL --repo <owner>/<repository>
+   ```
+
+   `<stack>` is `stack_name` in `samconfig.toml`. Only the two test workflows of this repository use the secret.
 
 ### What protects the deployment
 
