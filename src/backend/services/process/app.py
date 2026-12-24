@@ -6,18 +6,25 @@ in the dead-letter queue. Reports already processed change nothing the second ti
 
 import logging
 import secrets
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from typing import Protocol
 from urllib.parse import unquote_plus
 
-from findings_tracker.adapters import history_table, report_store, summary_page
+from findings_tracker.adapters import history_table, osv, report_store, summary_page
 from findings_tracker.adapters.tools import read_scan
 from findings_tracker.application.process import History, Process, Reports, Result
+from findings_tracker.application.severity import Answers, Severities, Source
 from findings_tracker.application.summary import Overview, Page
 from findings_tracker.config.logs import configure_logging
 from findings_tracker.config.settings import ConfigurationError, private_names_of, registry_of, required
 
 App = Callable[[object], None]
+
+
+class Store(History, Answers, Protocol):
+    """The history table: the findings and the answers about their severity."""
 
 
 class ProcessingFailedError(Exception):
@@ -47,6 +54,8 @@ def _fields(result: Result) -> dict[str, object]:
         "result": result.outcome.value,
         "reason": result.reason and result.reason.value,
         "changes": result.changes,
+        "unanswered": result.unanswered or None,
+        "error": ",".join(result.errors) or None,
     }
 
 
@@ -71,9 +80,10 @@ def _app(log: logging.Logger, process: Process) -> App:
 def build(
     environ: Mapping[str, str],
     reports: Reports | None = None,
-    history: History | None = None,
+    history: Store | None = None,
     page: Page | None = None,
     clock: Callable[[], datetime] | None = None,
+    source: Source | None = None,
 ) -> App:
     """Wire the function at cold start. With a wrong configuration every event fails, and so reaches the queue."""
     log = configure_logging("process")
@@ -93,6 +103,10 @@ def build(
     reports = reports or report_store.S3ReportStore(report_store.create_client(), bucket)
     history = history or history_table.DynamoHistory(history_table.create_client(), table)
     page = page or summary_page.S3SummaryPage(report_store.create_client(), bucket)
-    overview = Overview(registry, history, page, private_names, clock or (lambda: datetime.now(UTC)))
-    process = Process(registry, reports, history, read_scan, lambda: secrets.token_hex(16), overview.publish)
+    clock = clock or (lambda: datetime.now(UTC))
+    overview = Overview(registry, history, page, private_names, clock)
+    severities = Severities(source or osv.OsvSource(), history, clock, time.monotonic)
+    process = Process(
+        registry, reports, history, read_scan, lambda: secrets.token_hex(16), severities, overview.publish
+    )
     return _app(log, process)

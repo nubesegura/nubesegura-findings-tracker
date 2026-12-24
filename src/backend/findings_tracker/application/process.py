@@ -3,18 +3,20 @@
 Safe to repeat and to run twice at once. The history admits a write only if nobody else wrote the stream since it was
 read; the loser reads again and calculates again. A scan that needs several writes leaves its stream marked with what it
 takes to calculate the same changes again, and whoever comes next finishes it first. The order of the last processed
-scan moves in the last write.
+scan moves in the last write. The severity of a vulnerability comes from the answers of `application.severity`, which
+never stops a write.
 """
 
 import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from types import MappingProxyType
 from typing import Protocol
 
+from findings_tracker.application.severity import Round, Severities
 from findings_tracker.domain.history import Change, Finding, Outcome, Scan, ScanRecord, StreamState, plan_scan
+from findings_tracker.domain.identity import PipAuditIdentity
 from findings_tracker.domain.registry import Registry
 from findings_tracker.domain.report import (
     MAX_OPEN_BYTES,
@@ -145,6 +147,9 @@ class Result:
     outcome: Outcome
     reason: FailureReason | None = None
     changes: int = 0
+    # Severities that could not be asked or read, which stay pending, and the types of those errors.
+    unanswered: int = 0
+    errors: tuple[str, ...] = ()
 
 
 def as_before(
@@ -161,6 +166,15 @@ def as_before(
         if item.before:
             before.append(item.before)
     return before, applied
+
+
+def _severities_of(round_: Round, scan: Scan, findings: Sequence[Finding]) -> Mapping[str, Severity]:
+    """What the public database has said about the vulnerabilities of this scan; a failed scan changes nothing."""
+    if scan.tool is not Tool.PIP_AUDIT or scan.failure:
+        return {}
+    observed = [o.identity.identifiers for o in scan.observations if isinstance(o.identity, PipAuditIdentity)]
+    stored = [(f.identity.identifiers, f.is_open) for f in findings if isinstance(f.identity, PipAuditIdentity)]
+    return round_.of_scan(observed, stored)
 
 
 def _open(compressed: bytes) -> bytes:
@@ -185,9 +199,11 @@ class Process:
         history: History,
         read_scan: ReadScan,
         new_id: Callable[[], str],
+        severities: Severities,
         publish: Callable[[], None] = lambda: None,
     ) -> None:
         """`publish` runs after each handled report, repeated ones included (design 6)."""
+        self._severities = severities
         self._registry = registry
         self._reports = reports
         self._history = history
@@ -200,18 +216,22 @@ class Process:
         if parsed is None:
             raise UnknownKeyError
         repository_key, tool, order = parsed
-        result = self._handle(Stream(repository_key, tool), order)
+        round_ = self._severities.start()
+        result = self._handle(Stream(repository_key, tool), order, round_)
         self._publish()
-        return result
+        # Any report asks for the vulnerabilities still pending, once its own history is stored (design 5).
+        round_.ask_pending()
+        return replace(result, unanswered=round_.unanswered, errors=tuple(sorted(round_.errors)))
 
-    def _handle(self, stream: Stream, order: ScanOrder) -> Result:
+    def _handle(self, stream: Stream, order: ScanOrder, round_: Round) -> Result:
         for _ in range(MAX_ATTEMPTS):
             snapshot = self._history.read(stream)
             pending = snapshot.record.pending
             try:
                 if pending:
                     # An interrupted scan goes first, also when this report is another one.
-                    finished = self._apply(stream, snapshot, pending, self._report(stream, pending.order))
+                    stored = self._report(stream, pending.order)
+                    finished = self._apply(stream, snapshot, pending, stored, round_)
                     if pending.order == order:
                         return finished
                     continue
@@ -224,7 +244,7 @@ class Process:
                 if last and order < last:
                     return self._late(stream, order, at, commit, stored)
                 pending = Pending(order, at, commit, self._allows_empty(stream))
-                return self._apply(stream, snapshot, pending, stored)
+                return self._apply(stream, snapshot, pending, stored, round_)
             except ConflictError:
                 continue
         raise ContendedError
@@ -253,7 +273,9 @@ class Process:
         recorded = self._history.record_late(stream, record)
         return Result(stream, order, Outcome.LATE if recorded else Outcome.REPEATED, scan.failure)
 
-    def _apply(self, stream: Stream, snapshot: Snapshot, pending: Pending, stored: StoredReport) -> Result:
+    def _apply(
+        self, stream: Stream, snapshot: Snapshot, pending: Pending, stored: StoredReport, round_: Round
+    ) -> Result:
         """Calculate the changes from the findings as they were before this scan, and write those still missing."""
         base, applied = as_before(snapshot.findings, pending.order)
         scan = self._scan(stream, stored, pending.allow_empty)
@@ -265,8 +287,7 @@ class Process:
             commit=pending.commit,
             at=pending.at,
             new_id=self._new_id,
-            # The severity of the vulnerabilities (design 5) comes in here.
-            vulnerability_severities=MappingProxyType({}),
+            vulnerability_severities=_severities_of(round_, scan, base),
         )
         assert plan.scan and plan.stream  # noqa: S101 - the order is newer than the last one
         after = {finding.key: finding for finding in base}

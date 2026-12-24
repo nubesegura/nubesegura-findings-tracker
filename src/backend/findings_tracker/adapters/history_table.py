@@ -1,5 +1,5 @@
 """The history table (design 4.5). Items are written with `PutItem` inside transactions, never deleted, and an event
-is written only if it does not exist.
+is written only if it does not exist. The one item written again is the answer about the severity of a vulnerability.
 
 Every write of a stream names the version that was read, so of two executions only one gets through.
 """
@@ -27,6 +27,7 @@ from findings_tracker.application.process import (
     Update,
 )
 from findings_tracker.application.receive import StoreUnavailableError
+from findings_tracker.application.severity import Answer
 from findings_tracker.domain.history import Change, Event, Finding, Outcome, ScanRecord, Status, StreamState
 from findings_tracker.domain.identity import (
     IDENTITY_VERSION,
@@ -93,6 +94,10 @@ def _partition(stream: Stream) -> str:
 
 def _state_key(stream: Stream) -> Item:
     return _wire({"PK": "STATE", "SK": f"{stream.repository_key}#{stream.tool}"})
+
+
+def _answer_key(identifier: str) -> Item:
+    return _wire({"PK": f"V#{identifier}", "SK": "META"})
 
 
 def _identity(identity: Identity) -> dict[str, Any]:
@@ -365,6 +370,41 @@ class DynamoHistory:
         except BotoCoreError as error:
             raise StoreUnavailableError from error
         return True
+
+    def answer(self, identifier: str) -> Answer | None:
+        try:
+            found = self._client.get_item(TableName=self._table, Key=_answer_key(identifier), ConsistentRead=True)
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
+        if "Item" not in found:
+            return None
+        values = _plain(found["Item"])
+        severity = Severity(values["severity"]) if values["severity"] else None
+        return Answer(severity, datetime.fromisoformat(values["asked_at"]))
+
+    def keep(self, identifier: str, answer: Answer) -> None:
+        values = {"severity": answer.severity and answer.severity.value, "asked_at": _time(answer.asked_at)}
+        try:
+            self._client.put_item(TableName=self._table, Item=_answer_key(identifier) | _wire(values))
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
+
+    def open_without_severity(self) -> Iterator[frozenset[str]]:
+        """From `gsi1`: the open findings of the rank of "No severity"; only vulnerabilities have identifiers."""
+        try:
+            pages = self._client.get_paginator("query").paginate(
+                TableName=self._table,
+                IndexName="gsi1",
+                KeyConditionExpression="G1PK = :pk AND begins_with(G1SK, :rank)",
+                ExpressionAttributeValues=_wire({":pk": "ACTIVE", ":rank": f"{rank(None)}#"}),
+            )
+            for page in pages:
+                for item in page["Items"]:
+                    identity = _plain(item)["identity"]
+                    if "identifiers" in identity:
+                        yield frozenset(identity["identifiers"])
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
 
     def _group(self, stream: Stream, change: Change, order: ScanOrder) -> list[Item]:
         group = [_finding_item(stream, change, order, keep_before=True)]

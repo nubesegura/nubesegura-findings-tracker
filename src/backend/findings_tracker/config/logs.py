@@ -5,7 +5,7 @@ import logging
 import sys
 from datetime import UTC, datetime
 
-FIELDS = ("repository_id", "tool", "run", "result", "reason", "path", "changes", "variable", "error")
+FIELDS = ("repository_id", "tool", "run", "result", "reason", "path", "changes", "unanswered", "variable", "error")
 THIRD_PARTY_LOGGERS = ("boto3", "botocore", "urllib3", "s3transfer")
 
 
