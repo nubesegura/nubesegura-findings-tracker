@@ -1,0 +1,46 @@
+# Test sender: sends the fake samples of this repository to the reception with a real token, by hand, from main.
+# One run sends one step of the story, for the three tools: the reception takes one report of each tool for each run.
+# No secrets, no environment, no AWS access. Removed before the first real report.
+name: reception-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: Step of the sample story to send
+        type: choice
+        required: true
+        default: appeared
+        options: [appeared, kept, solved, reopened, failed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reception-test
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Each report can take about 5 minutes of attempts.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Send the samples
+        env:
+          FINDINGS_INGEST_URL: ${{ vars.FINDINGS_INGEST_URL }}
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          for tool in checkov pip-audit gitleaks; do
+            python -I sender/send.py "$tool" "samples/$tool/$SAMPLE.json"
+          done

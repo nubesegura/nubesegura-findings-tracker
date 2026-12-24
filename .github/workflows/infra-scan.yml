@@ -1,0 +1,132 @@
+# Checkov with only the organization's rules, for a public repository: it cannot call the private shared workflow,
+# so it checks out the rules (without their exceptions file) and runs the tool itself.
+# The token is given only to the checkout of the rules. Pull requests from forks get no secrets and fail there.
+# While there is no template the scan shows as skipped, never as passed. If the detection fails, it runs.
+name: infra-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-scan-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
+  RULES_COMMIT: d9f80188e73f9764d5b4ab705a9747c0d7f48099 # v1.3.0
+  RULES_DISPLAY: v1.3.0
+  SCAN_DIRECTORY: templates
+  # One environment on a trunk: the prod rule set, the strictest.
+  BRANCH_ENVIRONMENTS: main=prod
+
+jobs:
+  subjects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      templates: ${{ steps.subjects.outputs.templates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find what there is to check
+        id: subjects
+        run: bash scripts/ci_local.sh subjects | tee -a "$GITHUB_OUTPUT"
+
+  custom-rules-scan:
+    needs: subjects
+    if: ${{ !cancelled() && needs.subjects.outputs.templates != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Check out the rules, without their exceptions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.RULES_REPOSITORY }}
+          ref: ${{ env.RULES_COMMIT }}
+          token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
+          path: checkov-custom-rules
+          persist-credentials: false
+          # Cone mode always brings the files of the root, the exceptions file included.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /rules/
+            /rule_support/
+            /requirements.txt
+
+      - name: Stop if the exceptions file of the rules reached the runner
+        run: |
+          set -euo pipefail
+          test -f checkov-custom-rules/requirements.txt
+          found="$(find checkov-custom-rules -name exceptions.yaml)"
+          if [ -n "$found" ]; then
+            echo "::error::exceptions.yaml is present in the rules checkout"
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: checkov-custom-rules/requirements.txt
+
+      - name: Install Checkov
+        run: python -m pip install -r checkov-custom-rules/requirements.txt
+
+      - name: Resolve the environment
+        id: environment
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          cd checkov-custom-rules
+          errors="$RUNNER_TEMP/resolve-env.err"
+          output="$(python -m scripts.custom_scan resolve-env \
+            --event "$EVENT_NAME" --ref-name "$REF_NAME" --base-ref "$BASE_REF" --mapping "$BRANCH_ENVIRONMENTS" \
+            2> "$errors")" || { cat "$errors" >&2; exit 1; }
+          cat "$errors" >&2
+          environment="$(printf '%s\n' "$output" | tail -n 1)"
+          branch="$(sed -n 's/^branch: //p' "$errors" | head -n 1 | tr -d '\r\n')"
+          notice="$(sed -n 's/^notice: //p' "$errors" | head -n 1 | tr -d '\r\n')"
+          {
+            echo "environment=$environment"
+            echo "branch=$branch"
+            echo "notice=$notice"
+          } >> "$GITHUB_OUTPUT"
+
+      # The tool exits with 2 when a rule crashes or does not load, and that fails the job.
+      - name: Scan with the custom rules
+        env:
+          ENVIRONMENT: ${{ steps.environment.outputs.environment }}
+          BRANCH: ${{ steps.environment.outputs.branch }}
+          NOTICE: ${{ steps.environment.outputs.notice }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd checkov-custom-rules
+          python -m scripts.custom_scan scan \
+            --env="$ENVIRONMENT" \
+            --directory="$GITHUB_WORKSPACE/app/$SCAN_DIRECTORY" \
+            --repo="$REPOSITORY" \
+            --branch="$BRANCH" \
+            --event="$EVENT_NAME" \
+            --rules-ref="$RULES_DISPLAY" \
+            --notice="$NOTICE" \
+            --exceptions="$GITHUB_WORKSPACE/app/.github/infra-scan-exceptions.yaml"
