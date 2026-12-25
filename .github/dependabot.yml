@@ -15,6 +15,7 @@ updates:
   - package-ecosystem: pip
     directories:
       - /
+      - /sender/locks
       - /src/backend
     patterns:
       - '*'
