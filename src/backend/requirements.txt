@@ -4,10 +4,9 @@
 #
 #    pip-compile --generate-hashes --pip-args='--only-binary=:all:' --strip-extras requirements.in
 #
---only-binary :all:
-
-boto3==1.44.5 \
-    --hash=sha256:70c3e0409794b29ec1900bcaff0695b73234a2d32ffaed35045b94caa26212a5
+boto3==1.44.23 \
+    --hash=sha256:9f0b1f57a34c8d134fd2ad8913c143c9e9ba472cbe32259ae0a19b0fe67b003e \
+    --hash=sha256:f26832f5e8cc798122c6933390256bf08c741e3b28ec58054dad1947b0d2364f
     # via -r requirements.in
 botocore==1.44.23 \
     --hash=sha256:881ae605df66fd9e45da8c8147ca20807a553bdf253da7432321db5c51b4bac8
