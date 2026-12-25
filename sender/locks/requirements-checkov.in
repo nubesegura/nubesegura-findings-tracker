@@ -1,0 +1,4 @@
+# Checkov of the sending step. The version must be the one of the rules repository, or the scan is failed.
+# Regenerate, in the root:
+#   uv pip compile --generate-hashes --python-version 3.14 --python-platform x86_64-unknown-linux-gnu --only-binary :all: --emit-build-options sender/locks/requirements-checkov.in -o sender/locks/requirements-checkov.txt
+checkov==3.4.12

@@ -34,6 +34,7 @@ from findings_tracker.adapters.summary_page import (  # noqa: E402
     STATUS_LABELS,
     S3SummaryPage,
 )
+from findings_tracker.application.severity import Advisory  # noqa: E402
 from findings_tracker.application.summary import Overview, RepositorySummary  # noqa: E402
 from findings_tracker.domain.identity import CheckovIdentity  # noqa: E402
 from findings_tracker.domain.registry import load_registry  # noqa: E402
@@ -56,6 +57,13 @@ STORY = (
     ("They come back", "reopened", 6, 0, "Reopened"),
     ("Every scan fails: nothing is closed", "failed", 6, 0, "Reopened"),
 )
+
+
+class _NoDatabase:
+    """The demonstration sends nothing out: no vulnerability is known."""
+
+    def advisory(self, identifier: str) -> Advisory | None:
+        return None
 
 
 def _registry() -> dict[str, Any]:
@@ -142,7 +150,7 @@ def run_story(folder: Path) -> bool:
     logs = io.StringIO()
     with contextlib.redirect_stdout(logs):
         ingest = build_ingest(environ, store, clock)
-        process = build_process(environ, store, history, page, clock)
+        process = build_process(environ, store, history, page, clock, _NoDatabase())
     overview = Overview(load_registry(registry_file.read_bytes()), history, page, {}, clock)
     passed = True
     for run, (title, sample, opened, gone, followed) in enumerate(STORY, start=1):

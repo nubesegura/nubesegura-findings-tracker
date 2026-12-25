@@ -1,6 +1,6 @@
 """The reports bucket: an object is written only if its key is new, and read as it was written."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import boto3
@@ -42,6 +42,14 @@ class S3ReportStore:
         except BotoCoreError as error:
             raise StoreUnavailableError from error
         return True
+
+    def stored_keys(self) -> Iterator[str]:
+        """Every stored report. Only for an operator: the functions have no `ListBucket`."""
+        try:
+            for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix="reports/"):
+                yield from (each["Key"] for each in page.get("Contents", ()))
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
 
     def read(self, key: str) -> StoredReport:
         """A missing object is also `StoreUnavailableError`: without `ListBucket`, S3 answers that access is denied."""
