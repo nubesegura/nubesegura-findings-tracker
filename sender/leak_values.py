@@ -29,11 +29,17 @@ def read_value(content: str, row: Mapping[str, Any]) -> Value:
     the edges is dropped.
     """
     lines = content.split("\n")
-    first, last = row["StartLine"], row["EndLine"]
+    first, last, end_column = row["StartLine"], row["EndLine"], row["EndColumn"]
+    # A match that ends with its newline, as a decoded one, has its last line read whole: gitleaks says column 1 of
+    # the next line, or column 0 and no true end line when it counts no next one.
+    if end_column == 0:
+        last, end_column = min(first + row["Match"].count("\n"), len(lines)), None
+    elif end_column == 1 and last > first:
+        last, end_column = last - 1, None
     if not 1 <= first <= last <= len(lines):
         raise ScanFailed(FailureReason.VALUE_UNREADABLE)
     block = lines[first - 1 : last]
-    block[-1] = block[-1][: row["EndColumn"]]
+    block[-1] = block[-1][:end_column]
     block[0] = block[0][max(row["StartColumn"] - 2, 0) :]
     span = "\n".join(block)
     start, end = 0, len(span)

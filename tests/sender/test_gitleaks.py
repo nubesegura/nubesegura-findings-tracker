@@ -243,6 +243,27 @@ def test_an_encoded_value_is_one_value_in_both_scans(repo: Repository) -> None:
     ]
 
 
+def test_a_value_that_only_the_decoding_finds_is_one_value_in_every_scan(repo: Repository) -> None:
+    def encoded(label: str) -> str:
+        digest = base64.b64encode(hashlib.sha256(label.encode()).digest()).decode()
+        value = "".join(filter(str.isalnum, digest))
+        return base64.b64encode(f"password={value}".encode()).decode()
+
+    # The key is inside the encoded text, so no row has an end column inside the line of the value.
+    first, second = encoded("first"), encoded("second")
+    one = repo.commit("a.yaml", f"v: {first}\n")
+    assert rows(repo.scan()) == [("files", "a.yaml", 1, 1, one), ("history", "a.yaml", 1, 1, one)]
+    repo.commit("a.yaml", f"v: {first}\nnext: 1\n")
+    assert rows(repo.scan()) == [("files", "a.yaml", 1, 1, one), ("history", "a.yaml", 1, 1, one)]
+    two = repo.commit("a.yaml", f"v: {first}\nw: {second}\n")
+    assert rows(repo.scan()) == [
+        ("files", "a.yaml", 1, 1, one),
+        ("files", "a.yaml", 2, 2, two),
+        ("history", "a.yaml", 1, 1, one),
+        ("history", "a.yaml", 2, 2, two),
+    ]
+
+
 def test_a_large_file_gives_one_value_for_each_secret(repo: Repository) -> None:
     # gitleaks reads a file in pieces of 100 kB that end at a blank line: the columns start again in each one.
     filler = ("x" * 99 + "\n") * 999 + "\n"

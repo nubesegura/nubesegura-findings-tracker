@@ -27,6 +27,26 @@ def test_the_value_is_the_same_whatever_the_column_says(content: str, found: dic
     assert read_value(content, found).text == VALUE
 
 
+@pytest.mark.parametrize(
+    ("content", "found"),
+    [
+        # A match that ends with its newline, as gitleaks tells a decoded one.
+        (f"a: 1\npassword: {VALUE}\n", row(2, 2, 0, "password: REDACTED")),
+        (f"a: 1\npassword: {VALUE}\nnext: 1", row(2, 2, 0, "password: REDACTED")),
+        (f"a: 1\npassword: {VALUE}\nnext: 1\n", row(2, 2, 1, "password: REDACTED", last=3)),
+        (f"password:\n{VALUE}\n", row(1, 1, 0, "password:\nREDACTED")),
+        # A decoded match can have more lines than the file.
+        (f"{VALUE}\n", row(1, 1, 0, "REDACTED\nx\ny")),
+    ],
+)
+def test_a_match_without_an_end_column_gives_the_same_value(content: str, found: dict[str, object]) -> None:
+    assert read_value(content, found).text == VALUE
+
+
+def test_column_one_on_the_first_line_of_a_row_drops_no_line() -> None:
+    assert read_value(f"{VALUE}\n", row(1, 1, 1)).text == VALUE[0]
+
+
 @pytest.mark.parametrize("found", [row(3, 1, 4), row(0, 1, 4), row(1, 1, 3)])
 def test_a_row_without_a_readable_value_fails_the_scan(found: dict[str, object]) -> None:
     with pytest.raises(ScanFailed):
