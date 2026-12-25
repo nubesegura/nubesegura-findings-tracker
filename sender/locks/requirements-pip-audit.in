@@ -1,0 +1,4 @@
+# pip-audit of the sending step.
+# Regenerate, in the root:
+#   uv pip compile --generate-hashes --python-version 3.14 --python-platform x86_64-unknown-linux-gnu --only-binary :all: --emit-build-options sender/locks/requirements-pip-audit.in -o sender/locks/requirements-pip-audit.txt
+pip-audit==2.10.1

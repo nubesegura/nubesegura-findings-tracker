@@ -1,0 +1,8 @@
+# Accepted exclusions of pip-audit for the sending step, the same as .github/security-scan/pip-audit-ignore.yaml.
+sender/locks/requirements-checkov.txt PYSEC-2026-3807  # asteval: pinned by Checkov 3.4.12; no Terraform files are scanned; review 2027-03-24
+sender/locks/requirements-checkov.txt GHSA-9w56-46f6-3qhx  # asteval: pinned by Checkov 3.4.12; no Terraform files are scanned; review 2027-03-24
+sender/locks/requirements-checkov.txt PYSEC-2026-1325  # ecdsa: no fixed version; not used in this scan; review 2027-03-24
+sender/locks/requirements-checkov.txt PYSEC-2026-4403  # orjson: no fixed version; not used in this scan as far as known; review 2027-03-24
+sender/locks/requirements-checkov.txt PYSEC-2026-4404  # orjson: no fixed version; not used in this scan as far as known; review 2027-03-24
+sender/locks/requirements-checkov.txt PYSEC-2026-4405  # orjson: no fixed version; not used in this scan as far as known; review 2027-03-24
+sender/locks/requirements-checkov.txt PYSEC-2026-4406  # orjson: no fixed version; not used in this scan as far as known; review 2027-03-24

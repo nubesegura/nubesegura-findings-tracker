@@ -1,0 +1,10 @@
+# Accepted advisories of the dependency audit, decided by the owner on 2026-12-24. They are for the packages of
+# sender/locks/requirements-checkov.txt. Review earlier if a repository with Terraform starts to send reports.
+# The same identifiers are in .github/pip-audit-ignore.txt, which the sending step reads.
+- {id: PYSEC-2026-3807, package: asteval, reason: "pinned by Checkov 3.4.12; no Terraform files are scanned", expires: 2027-03-24}
+- {id: GHSA-9w56-46f6-3qhx, package: asteval, reason: "pinned by Checkov 3.4.12; no Terraform files are scanned", expires: 2027-03-24}
+- {id: PYSEC-2026-1325, package: ecdsa, reason: "no fixed version; not used in this scan", expires: 2027-03-24}
+- {id: PYSEC-2026-4403, package: orjson, reason: "no fixed version; not used in this scan as far as known", expires: 2027-03-24}
+- {id: PYSEC-2026-4404, package: orjson, reason: "no fixed version; not used in this scan as far as known", expires: 2027-03-24}
+- {id: PYSEC-2026-4405, package: orjson, reason: "no fixed version; not used in this scan as far as known", expires: 2027-03-24}
+- {id: PYSEC-2026-4406, package: orjson, reason: "no fixed version; not used in this scan as far as known", expires: 2027-03-24}
