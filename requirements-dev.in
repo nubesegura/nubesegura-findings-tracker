@@ -5,16 +5,16 @@
 #   pip-compile --allow-unsafe --generate-hashes --pip-args="--only-binary=:all: --no-binary=actionlint-py" --strip-extras requirements-dev.in
 # actionlint-py is the only source package: it publishes no wheel (its build downloads the actionlint binary and checks it).
 -r src/backend/requirements.in
-ruff==0.17.6
-mypy==2.4.1
+ruff==0.17.8
+mypy==2.5.0
 import-linter==2.16
 pytest==9.2.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
 moto[dynamodb,s3]==5.2.7
 jsonschema==4.26.0
-types-jsonschema==4.26.0.20261006
-aws-sam-cli==1.174.1
+types-jsonschema==4.26.0.20261220
+aws-sam-cli==1.175.0
 cfn-lint==1.58.0
 actionlint-py==1.7.12.25
-shellcheck-py==0.11.0.1
+shellcheck-py==0.12.0.1
