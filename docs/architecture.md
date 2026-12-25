@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** planned design of the first version (draft). Nothing is deployed yet.
+> **Status:** design of the first version (draft). The portal and edge stacks are written and not deployed yet.
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -26,7 +26,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 | D7 | Random identifier in the address of a finding | It reveals nothing and cannot be guessed | A hash of repository, file and rule |
 | D8 | Only allowed fields leave the repository, and the reception checks again | Secret values never arrive | Sending the complete file of the tool |
 | D9 | Bucket policy and table policy deny everybody else | The data is readable only by the functions and the security team | Only identity policies |
-| D10 | Encryption with AWS managed keys | No other account reads the data; an own key is a fixed cost | Own KMS key |
+| D10 | Encryption with keys that AWS manages (SSE-S3 in the site bucket, which holds only public files) | No other account reads the data; an own key is a fixed cost | Own KMS key |
 | D12 | The website disables itself when its downloads pass a threshold | Limits the cost of an attack without a fixed charge | Web ACL; only a notice |
 | D11 | No VPC and nothing that charges by the hour | Little load and a small budget | - |
 
@@ -61,35 +61,43 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 
 ### Stack `stk-useast2-fndtrack-portal-org` (us-east-2)
 
+Template `templates/portal.yaml`, not deployed yet. The rows of stage S3 and of the own address (AD) are planned and not in the template.
+
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
-| Site bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-site-<account-id>-org` | Private, SSE-S3, versioning, lifecycle, TLS required; only the distribution reads | S2 |
+| Site bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-site-<account-id>-org` | Private, SSE-S3, versioning, old versions 30 days, incomplete uploads 7 days | S2 |
+| Site bucket policy | `AWS::S3::BucketPolicy` | - | Only this distribution reads; TLS required | S2 |
 | Origin access control | `AWS::CloudFront::OriginAccessControl` | `oac-useast2-fndtrack-site-org` | Always signs, SigV4 | S2 |
-| Distribution | `AWS::CloudFront::Distribution` | `cfd-useast2-fndtrack-org` (tag `Name`) | HTTPS, `PriceClass_100`, `/api/*` without cache, geographic block list | S2 |
+| Distribution | `AWS::CloudFront::Distribution` | `cfd-useast2-fndtrack-org` (tag `Name`) | HTTPS, `PriceClass_100`, the site bucket and the portal API as origins, `/api/*` without cache, geographic block list | S2 |
 | Response headers policy | `AWS::CloudFront::ResponseHeadersPolicy` | `rhp-useast2-fndtrack-org` | CSP, HSTS, no framing | S2 |
-| User pool | `AWS::Cognito::UserPool` | `cgnp-useast2-fndtrack-org` | Lite, no registration, deletion protection; retained | S2 |
+| User pool | `AWS::Cognito::UserPool` | `cgnp-useast2-fndtrack-org` | Lite, no registration, user names with case, deletion protection; retained | S2 |
 | SAML provider | `AWS::Cognito::UserPoolIdentityProvider` | `IdentityCenter` | Metadata address from a `NoEcho` parameter | S2 |
-| App client | `AWS::Cognito::UserPoolClient` | `cgnc-useast2-fndtrack-org` | Public, code with PKCE, scope `openid`, one provider, tokens of 5 minutes | S2 |
-| Login domain | `AWS::Cognito::UserPoolDomain` | Prefix, set as a parameter | Hosted login | S2 |
-| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API, only `GET` | S2 |
+| App client | `AWS::Cognito::UserPoolClient` | `cgnc-useast2-fndtrack-org` | Public, code with PKCE, scope `openid`, one provider, exact callback and logout addresses, access and ID tokens of 5 minutes, refresh token of 60 minutes with revocation | S2 |
+| Login domain | `AWS::Cognito::UserPoolDomain` | Prefix, set as a parameter | Hosted login, classic version | S2 |
+| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API, only `GET`; one route today, `GET /api/state` | S2 |
 | Portal authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-portal-org` | JWT of the user pool, on every route | S2 |
+| Portal integration, route and permission | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | The route invokes the state function; only this route may invoke it | S2 |
 | Portal stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 20; JSON access log | S2 |
+| Registry layer of the portal | `AWS::Serverless::LayerVersion` | `lyr-useast2-fndtrack-registry-portal-org` | The same `config/repositories.json` as the layer of the core stack | S2 |
 | State function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-state-org` | Python 3.14, arm64, 512 MB, 15 s; `GET /api/state` | S2 |
 | Findings function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-findings-org` | The same; `GET /api/findings`, `/api/findings/{id}`, `/api/scans` | S3 |
 | Report function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-report-org` | The same; `GET /api/scans/{repository_id}/{tool}/{order}/report` | S3 |
-| Cut function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-cutoff-org` | Python 3.14, arm64, 256 MB, 30 s; disables the distribution; called only by the topic of `us-east-1`; a failure goes to the alerts topic | S2 |
-| Cut role | `AWS::IAM::Role` | `iamr-useast2-fndtrack-cutoff-org` | Reads and updates only this distribution; permissions boundary | S2 |
-| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store | S2, S3 |
-| Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content | S2, S3 |
+| Cut function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-cutoff-org` | Python 3.14, arm64, 256 MB, 120 s; disables the distribution and tells the alerts topic; 2 retries, then the failure record goes to the same topic | S2 |
+| Cut permission | `AWS::Lambda::Permission` | - | Only the topic of `us-east-1` invokes the cut function | S2 |
+| Cut role | `AWS::IAM::Role` | `iamr-useast2-fndtrack-cutoff-org` | Reads and updates only this distribution, publishes in the alerts topic; permissions boundary | S2 |
+| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states of the history table | S2, S3 |
+| Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state` and of the portal access are retained | S2, S3 |
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{portal5xx,portalcalls}-org` | Use the topic of the core stack | S2 |
 | Regional certificate and API domains | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName` | `acm-useast2-fndtrack-org` | TLS 1.2 minimum; the AWS address of each API is disabled | AD |
 
 ### Stack `stk-useast1-fndtrack-edge-org` (us-east-1)
 
+Template `templates/edge.yaml`, not deployed yet. It takes the ID of the distribution from the portal stack.
+
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
 | Site alarm | `AWS::CloudWatch::Alarm` | `alrm-useast1-fndtrack-siteabuse-org` | More than 1 GB or 50,000 requests in 60 minutes; two metrics; `TreatMissingData: notBreaching`; CloudFront publishes its metrics only in this Region | S2 |
-| Site topic and subscriptions | `AWS::SNS::Topic`, `Subscription` | `sns-useast1-fndtrack-siteabuse-org` | Email and cut function; only the site alarm publishes; TLS required | S2 |
+| Site topic, its policy and subscriptions | `AWS::SNS::Topic`, `TopicPolicy`, `Subscription` | `sns-useast1-fndtrack-siteabuse-org` | Email and cut function; only the site alarm publishes; TLS required | S2 |
 
 ### Stack `stk-useast1-fndtrack-cert-org` (us-east-1)
 
