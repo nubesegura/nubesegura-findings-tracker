@@ -1,0 +1,5 @@
+{
+  "login_domain": "portal-example.auth.us-east-2.amazoncognito.com",
+  "client_id": "example-client-id",
+  "data_mode": "sample"
+}
