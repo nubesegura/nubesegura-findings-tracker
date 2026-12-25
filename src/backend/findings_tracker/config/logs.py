@@ -5,7 +5,11 @@ import logging
 import sys
 from datetime import UTC, datetime
 
-FIELDS = ("repository_id", "tool", "run", "result", "reason", "path", "changes", "unanswered", "variable", "error")
+FIELDS = (
+    *("repository_id", "tool", "run", "result", "reason", "path", "changes", "unanswered", "variable", "error"),
+    # The access record of the portal (6.3): an opaque user, when it signed in, what it asked for and the result.
+    *("route", "user", "signed_in", "reference"),
+)
 THIRD_PARTY_LOGGERS = ("boto3", "botocore", "urllib3", "s3transfer")
 
 
