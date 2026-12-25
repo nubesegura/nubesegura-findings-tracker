@@ -1,0 +1,112 @@
+# The sending step: one scan of the repository of the caller, and its report. Contract: docs/sending-step.md.
+# The caller checks out the code (and, for Checkov, the rules) and gives FINDINGS_INGEST_URL as `env` of this step.
+# A tool that cannot be installed or does not end is sent as a failed scan. If Python itself cannot be set up, the
+# step fails and nothing is sent.
+name: findings-report
+description: Runs one of Checkov, pip-audit or gitleaks and sends its report to the findings tracker.
+
+inputs:
+  tool:
+    description: checkov, pip-audit or gitleaks
+    required: true
+  repository:
+    description: Folder of the checkout that is scanned
+    default: "."
+  rules:
+    description: Checkov only. Folder of the checkout of the rules repository
+    default: ""
+  folders:
+    description: Checkov only. Folders of templates, inside `repository`, separated by spaces
+    default: templates
+  environment:
+    description: Checkov only. Rule set
+    default: prod
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+        update-environment: false
+      env:
+        FINDINGS_INGEST_URL: ""
+
+    - name: Scan and send
+      shell: bash
+      env:
+        ACTION_ROOT: ${{ github.action_path }}
+        SETUP_PYTHON: ${{ steps.python.outputs.python-path }}
+        TOOL: ${{ inputs.tool }}
+        REPOSITORY: ${{ inputs.repository }}
+        RULES: ${{ inputs.rules }}
+        FOLDERS: ${{ inputs.folders }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        # For the whole scan and its sending; `timeout-minutes` does not exist in the steps of a composite action.
+        LIMIT_SECONDS: "1200"
+      run: |
+        # Only the program that sends gets the address and the token: what installs the tools does not need them.
+        export -n FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        not_sent() { echo "::warning::The findings report was not sent."; exit 0; }
+        work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/findings.XXXXXX")" || not_sent
+        trap 'rm -rf "$work"' EXIT
+        python="$SETUP_PYTHON"
+        arguments=("$TOOL" --repository "$REPOSITORY")
+
+        # A tool that is not installed here is not given to the program, which then sends the scan as failed.
+        # `-I` keeps the working folder, the checkout of the caller, and `PYTHON*` out of every Python here.
+        install_packages() {
+          timeout 120 "$SETUP_PYTHON" -I -m venv "$work/venv" &&
+            PIP_CONFIG_FILE=/dev/null timeout 300 "$work/venv/bin/python" -I -m pip --isolated install --quiet --no-cache-dir \
+              --disable-pip-version-check --require-hashes --only-binary :all: -r "$ACTION_ROOT/sender/locks/requirements-$TOOL.txt"
+        }
+
+        install_gitleaks() {
+          local url sha256
+          read -r url sha256 < <("$SETUP_PYTHON" -I -c \
+            'import json, sys; tool = json.load(open(sys.argv[1]))["gitleaks"]; print(tool["url"], tool["sha256"])' \
+            "$ACTION_ROOT/sender/tools.json") &&
+            curl --proto '=https' --fail --silent --show-error --location --max-time 120 \
+              --output "$work/gitleaks.tar.gz" "$url" &&
+            echo "$sha256  $work/gitleaks.tar.gz" | sha256sum --check --status &&
+            tar -xzf "$work/gitleaks.tar.gz" -C "$work" gitleaks
+        }
+
+        case $TOOL in
+          checkov)
+            if install_packages; then
+              python="$work/venv/bin/python"
+              read -r -d '' -a folders <<< "$FOLDERS" || true
+              for folder in "${folders[@]}"; do arguments+=("--folder=$folder"); done
+              arguments+=("--environment=$ENVIRONMENT")
+              if [[ -f $RULES/requirements.txt ]]; then arguments+=(--rules "$RULES"); fi
+            fi
+            ;;
+          pip-audit)
+            if install_packages; then
+              python="$work/venv/bin/python"
+            else
+              arguments+=(--python "$work/not-installed")
+            fi
+            ;;
+          gitleaks)
+            install_gitleaks || rm -f "$work/gitleaks"
+            arguments+=(--gitleaks "$work/gitleaks")
+            ;;
+        esac
+
+        export FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        status=0
+        timeout --kill-after=30 "$LIMIT_SECONDS" "$python" -I "$ACTION_ROOT/sender/main.py" "${arguments[@]}" || status=$?
+        if ((status == 124 || status == 137)); then
+          echo "::warning::The $TOOL scan did not end in time."
+          "$SETUP_PYTHON" -I -c 'import sys
+        sys.path.insert(0, sys.argv[1])
+        from findings_tracker.domain.report import FailureReason, Tool, failed_mark
+        sys.stdout.buffer.write(failed_mark(Tool(sys.argv[2]), FailureReason.TIMEOUT))' \
+            "$ACTION_ROOT/src/backend" "$TOOL" > "$work/failed.json" || not_sent
+          timeout 400 "$SETUP_PYTHON" -I "$ACTION_ROOT/sender/send.py" "$TOOL" "$work/failed.json" || not_sent
+        elif ((status != 0)); then
+          not_sent
+        fi

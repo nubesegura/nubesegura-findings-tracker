@@ -21,7 +21,7 @@ def read(report: GitleaksReport) -> tuple[tuple[Observation, ...], Evidence]:
 
 def _leaks(rows: list[GitleaksFinding]) -> Iterator[Observation]:
     """The findings of one value. When the history has it, they are the ones of the history, in its files (the old
-    path after a rename); the scan of the files only adds commits and the current line."""
+    path after a rename); the scan of the files only adds commits and the line in the oldest one with the value."""
     history = [row for row in rows if row["scan"] == "history"]
     of_the_files = [row for row in rows if row["scan"] == "files"]
     for file in sorted({row["file"] for row in history or of_the_files}):

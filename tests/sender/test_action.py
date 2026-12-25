@@ -1,0 +1,156 @@
+"""The script of `action.yml`, run as the runner does: a tool that cannot be trusted gives a failed scan.
+
+Nothing is sent: without the address of the reception the program only says so.
+"""
+
+import base64
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+
+ROOT = Path(__file__).parents[2]
+STEPS = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+
+
+def stub(path: Path, script: str) -> Path:
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+    return path
+
+
+def run_action(
+    tmp_path: Path, tool: str, *, root: Path = ROOT, cwd: Path | None = None, variables: dict[str, str] | None = None
+) -> str:
+    """Everything the step prints. `curl` is a stub that downloads something else than the pinned file."""
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    program = stub(tmp_path / "gitleaks", "exit 0")
+    with tarfile.open(tmp_path / "other.tar.gz", "w:gz") as archive:
+        archive.add(program, "gitleaks")
+    stub(
+        stubs / "curl",
+        f'env > "{tmp_path}/curl-env"\nwhile [ "$1" != --output ]; do shift; done\ncp "{tmp_path}/other.tar.gz" "$2"',
+    )
+    environment = {
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "RUNNER_TEMP": str(tmp_path),
+        "ACTION_ROOT": str(root),
+        "SETUP_PYTHON": sys.executable,
+        "TOOL": tool,
+        "REPOSITORY": str(ROOT),
+        "RULES": "",
+        "FOLDERS": "templates",
+        "ENVIRONMENT": "prod",
+        "LIMIT_SECONDS": "600",
+    } | (variables or {})
+    command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", STEPS[-1]["run"]]
+    done = subprocess.run(command, env=environment, cwd=cwd, capture_output=True, text=True, timeout=100, check=False)  # noqa: S603 - the script of this repository
+    assert done.returncode == 0, done.stderr
+    assert not list(tmp_path.glob("findings.*"))
+    return done.stdout + done.stderr
+
+
+def test_a_download_with_another_checksum_is_a_failed_scan(tmp_path: Path) -> None:
+    # The last argument of the program that sends is the path of gitleaks: nothing may have been extracted there.
+    python = stub(
+        tmp_path / "python",
+        'case "$*" in *sender/main.py*)\n'
+        f'for last; do :; done; [ ! -e "$last" ] || touch "{tmp_path}/extracted";; esac\n'
+        f'exec "{sys.executable}" "$@"',
+    )
+
+    output = run_action(tmp_path, "gitleaks", variables={"SETUP_PYTHON": str(python)})
+
+    assert "The gitleaks scan failed (setup_failed)." in output
+    assert not (tmp_path / "extracted").exists()
+
+
+def test_the_address_and_the_token_reach_only_the_step_that_sends(tmp_path: Path) -> None:
+    secrets = {
+        "FINDINGS_INGEST_URL": "https://reception.invalid/reports",
+        "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.invalid/token",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fake",
+    }
+    python = stub(
+        tmp_path / "python",
+        f'case "$*" in *sender/main.py*) env > "{tmp_path}/main-env"; exit 0;; esac\nexec "{sys.executable}" "$@"',
+    )
+
+    run_action(tmp_path, "gitleaks", variables={"SETUP_PYTHON": str(python)} | secrets)
+
+    before, sending = (tmp_path / "curl-env").read_text(), (tmp_path / "main-env").read_text()
+    assert not [name for name in secrets if f"{name}=" in before]
+    assert all(f"{name}={value}" in sending for name, value in secrets.items())
+
+
+def action_with_another_hash(tmp_path: Path, tool: str) -> Path:
+    root = tmp_path / "action"
+    for folder in ("sender", "src"):
+        shutil.copytree(ROOT / folder, root / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    # A wheel of its own, so that pip compares a real hash without a network.
+    wheel = root / "sample-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("sample-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: sample\nVersion: 1.0\n")
+        archive.writestr("sample-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
+        archive.writestr("sample-1.0.dist-info/RECORD", "")
+    other = hashlib.sha256(base64.b64encode(wheel.read_bytes())).hexdigest()
+    lock = f"--no-index\n--find-links {root}\nsample==1.0 --hash=sha256:{other}\n"
+    (root / "sender/locks" / f"requirements-{tool}.txt").write_text(lock)
+    return root
+
+
+@pytest.mark.parametrize("tool", ["pip-audit", "checkov"])
+def test_a_package_with_another_hash_is_a_failed_scan(tmp_path: Path, tool: str) -> None:
+    output = run_action(tmp_path, tool, root=action_with_another_hash(tmp_path, tool))
+
+    assert "DO NOT MATCH THE HASHES" in output
+    assert f"The {tool} scan failed (setup_failed)." in output
+
+
+@pytest.mark.parametrize("variable", [None, "PYTHONPATH"])
+def test_a_module_of_the_scanned_repository_does_not_run(tmp_path: Path, variable: str | None) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "venv.py").write_text(f"open({str(tmp_path / 'ran')!r}, 'w').close()\n")
+    variables = {variable: str(checkout)} if variable else {}
+    cwd = tmp_path if variable else checkout
+
+    run_action(
+        tmp_path, "pip-audit", root=action_with_another_hash(tmp_path, "pip-audit"), cwd=cwd, variables=variables
+    )
+
+    assert not (tmp_path / "ran").exists()
+
+
+def test_no_configuration_file_reaches_pip(tmp_path: Path) -> None:
+    # `--isolated` alone still reads the file of this variable.
+    configuration = tmp_path / "pip.conf"
+    configuration.write_text(f"[global]\nlog = {tmp_path / 'pip.log'}\n")
+    root = action_with_another_hash(tmp_path, "pip-audit")
+
+    run_action(tmp_path, "pip-audit", root=root, variables={"PIP_CONFIG_FILE": str(configuration)})
+
+    assert not (tmp_path / "pip.log").exists()
+
+
+def test_a_scan_over_its_time_is_sent_as_failed(tmp_path: Path) -> None:
+    output = run_action(tmp_path, "gitleaks", variables={"LIMIT_SECONDS": "0.01"})
+
+    assert "The gitleaks scan did not end in time." in output
+    # The mark was built and given to the client, which has no address here.
+    assert "The findings report was not sent." in output
+    assert "Traceback" not in output
+
+
+def test_the_actions_it_uses_are_pinned_by_commit() -> None:
+    used = [step["uses"] for step in STEPS if "uses" in step]
+    assert used and all(len(name.rpartition("@")[2]) == 40 for name in used)
