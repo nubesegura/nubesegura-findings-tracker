@@ -1,6 +1,7 @@
-# Executes the change set of ONE plan of the workflow `deploy`. Started by hand, after the owner agrees, with the plan
-# that the deploy run shows, from the environment "infra". It builds and packages nothing: CloudFormation already holds
-# the reviewed template, parameters and package addresses. The log and the summary are public.
+# Executes the change sets of ONE plan of the workflow `deploy`, then publishes the site built by that same run and
+# tests it, while the portal stack exists and the site is enabled. Started by hand, after the owner agrees, with the plan that the deploy run
+# shows, from the environment "infra". It builds and packages nothing: CloudFormation already holds the reviewed
+# templates, parameters and package addresses. The log and the summary are public.
 name: apply
 
 on:
@@ -39,10 +40,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/changesets.sh guard
       - name: Check the plan and its deploy run
+        id: run
         env:
           PLAN: ${{ inputs.plan }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/changesets.sh check_run "$PLAN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+          run-id: ${{ steps.run.outputs.run-id }}
+          github-token: ${{ github.token }}
       - name: Mask private values
         env:
           ROLE_ARN: ${{ secrets.ROLE_ARN }}
@@ -50,13 +58,80 @@ jobs:
           SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
+          SAML_METADATA_URL: ${{ secrets.SAML_METADATA_URL }}
+          IDENTITY_STORE_ID: ${{ secrets.IDENTITY_STORE_ID }}
+          SECOPS_GROUP_ID: ${{ secrets.SECOPS_GROUP_ID }}
+          INSTANCE_KEY_ARN: ${{ secrets.INSTANCE_KEY_ARN }}
         run: bash scripts/changesets.sh mask
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ROLE_ARN }}
           aws-region: us-east-2
           mask-aws-account-id: true
-      - name: Execute the change set
+      - name: Execute the change sets
         env:
           PLAN: ${{ inputs.plan }}
         run: bash scripts/changesets.sh apply "$PLAN"
+
+      # Assets first, entry files last, then the invalidation. The bucket holds only the public files of the site.
+      - name: Publish the site
+        run: |
+          set -euo pipefail
+          outputs="$RUNNER_TEMP/outputs.json"
+          if [[ ! -f $outputs ]]; then
+            echo "Nothing to publish: no portal stack, or the site is disabled."
+            exit 0
+          fi
+          log="$RUNNER_TEMP/site.log"
+          quiet() {
+            if ! "$@" >>"$log" 2>&1; then
+              echo "::error::Publishing the site failed at: $1 $2 $3"
+              exit 1
+            fi
+          }
+          output() { jq -er --arg key "$1" '.[] | select(.OutputKey == $key) | .OutputValue' "$outputs"; }
+          account="$(aws sts get-caller-identity --query Account --output text 2>>"$log")"
+          echo "::add-mask::$account"
+          bucket="bckt-useast2-fndtrack-site-${account}-org"
+          distribution="$(output DistributionId)"
+          jq -n --arg domain "$(output LoginDomain)" --arg client "$(output ClientId)" \
+            --arg mode "$(jq -er .DataMode parameters/org.json)" \
+            '{login_domain: $domain, client_id: $client, data_mode: $mode}
+             | if any(.[]; . == "") then error("empty value") else . end' >"$RUNNER_TEMP/config.json"
+          cp "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/site/config.json"
+          cd "$RUNNER_TEMP/site"
+          quiet aws s3 sync . "s3://$bucket" --only-show-errors --delete --exclude index.html --exclude config.json \
+            --exclude flutter_bootstrap.js --exclude '*.wasm'
+          quiet aws s3 cp . "s3://$bucket" --only-show-errors --recursive --exclude '*' --include '*.wasm' \
+            --content-type application/wasm
+          for file in flutter_bootstrap.js config.json index.html; do
+            quiet aws s3 cp "$file" "s3://$bucket/$file" --only-show-errors
+          done
+          invalidation="$(aws cloudfront create-invalidation --distribution-id "$distribution" --paths '/*' \
+            --query Invalidation.Id --output text 2>>"$log")"
+          quiet aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$invalidation"
+          echo "Site published"
+
+      # Without a token: the site answers with its security headers and the API refuses. The address is not printed.
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          outputs="$RUNNER_TEMP/outputs.json"
+          [[ -f $outputs ]] || exit 0
+          domain="$(jq -er '.[] | select(.OutputKey == "DistributionDomainName") | .OutputValue' "$outputs")"
+          echo "::add-mask::$domain"
+          expect() {
+            local status
+            status="$(curl --silent --retry 5 --retry-delay 10 --retry-all-errors --max-time 30 --output /dev/null \
+              --dump-header "$RUNNER_TEMP/headers" --write-out '%{http_code}' "https://$domain$1")"
+            echo "GET $1: $status"
+            [[ $status == "$2" ]] || { echo "::error::GET $1 answered $status, expected $2"; exit 1; }
+          }
+          expect / 200
+          for header in strict-transport-security content-security-policy x-content-type-options x-frame-options \
+            referrer-policy; do
+            grep -qi "^$header:" "$RUNNER_TEMP/headers" || { echo "::error::The site answers without $header"; exit 1; }
+          done
+          expect /config.json 200
+          expect /flutter_bootstrap.js 200
+          expect /api/state 401

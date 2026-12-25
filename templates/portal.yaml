@@ -1,0 +1,665 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Findings tracker, portal stack (us-east-2): private site behind CloudFront, sign-in through Cognito with IAM Identity
+  Center, portal API, the state function and the function that cuts the site. It uses the table, the alerts topic and
+  the list of repositories of the core stack by their names.
+
+Parameters:
+  LoginDomainPrefix:
+    Type: String
+    Description: Prefix of the Cognito login domain, unique in the Region. Changing it replaces the domain.
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$"
+  BlockedCountries:
+    Type: CommaDelimitedList
+    Description: ISO 3166-1 codes of the countries that CloudFront blocks
+  SamlMetadataUrl:
+    Type: String
+    Description: Metadata address of the SAML application of this portal in IAM Identity Center
+    NoEcho: true
+    AllowedPattern: "^https://.+$"
+  IdentityStoreId:
+    Type: String
+    Description: ID of the identity store of the organization
+    NoEcho: true
+    AllowedPattern: "^d-[0-9a-f]{10}$"
+  SecOpsGroupId:
+    Type: String
+    Description: ID of the group SecOps in the identity store
+    NoEcho: true
+    AllowedPattern: "^([0-9a-f]{10}-)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+  InstanceKeyArn:
+    Type: String
+    Description: KMS key of the Identity Center instance. Its account is the one of the identity store.
+    NoEcho: true
+    AllowedPattern: "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$"
+  PrivateRepositoryNames:
+    Type: String
+    Description: JSON object that maps the numeric ID of each private repository to the name that the portal shows
+    NoEcho: true
+    AllowedPattern: "^[{].*[}]$"
+
+Rules:
+  OnlyUsEast2:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-2]
+        AssertDescription: The portal stack goes where the core stack is
+
+Resources:
+  # ---------------------------------------------------------------- Site
+  # SSE-S3: the bucket holds only the public files of the web build.
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ["bckt-${R}-fndtrack-site-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowDistribution
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt SiteBucket.Arn
+              - !Sub ${SiteBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  SiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ["oac-${R}-fndtrack-site-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ["rhp-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+        SecurityHeadersConfig:
+          # The browser calls the token and revocation endpoints of the login domain, and nothing else outside.
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
+              img-src 'self'; font-src 'self';
+              connect-src 'self' https://${LoginDomainPrefix}.auth.${AWS::Region}.amazoncognito.com;
+              object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            # Flutter file names carry no hash: the browser revalidates. The no-store of the API is kept.
+            - Header: Cache-Control
+              Value: no-cache
+              Override: false
+
+  # No web ACL (the cut function limits the cost), no custom error responses (they would replace the 403 of the API)
+  # and the address of AWS until the own address: decisions of the design. The function `cutoff` sets Enabled to false,
+  # and an update of this resource sets it back: see the workflow `apply` and the runbook.
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Ref "AWS::StackName"
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        DefaultRootObject: index.html
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: blacklist
+            Locations: !Ref BlockedCountries
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            DomainName: !Sub ${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              HTTPSPort: 443
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          # Managed policy CachingOptimized
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref ResponseHeadersPolicy
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            Compress: false
+            # Managed policy CachingDisabled
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            # Managed policy AllViewerExceptHostHeader: Authorization reaches the API
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref ResponseHeadersPolicy
+      Tags:
+        - {Key: Name, Value: !Sub ["cfd-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]}
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # ---------------------------------------------------------------- Sign-in
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub ["cgnp-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      UserPoolTier: LITE
+      # Cannot change after the pool exists.
+      UsernameConfiguration:
+        CaseSensitive: true
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: admin_only
+            Priority: 1
+      MfaConfiguration: "OFF"
+      DeletionProtection: ACTIVE
+      UserPoolTags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  IdentityProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Properties:
+      UserPoolId: !Ref UserPool
+      # The function and the site expect exactly this name. No attribute is mapped.
+      ProviderName: IdentityCenter
+      ProviderType: SAML
+      ProviderDetails:
+        MetadataURL: !Ref SamlMetadataUrl
+        IDPSignout: "false"
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref LoginDomainPrefix
+      ManagedLoginVersion: 1
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub ["cgnc-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders:
+        - !Ref IdentityProvider
+      CallbackURLs:
+        - !Sub https://${Distribution.DomainName}/
+      # The site sends exactly this address, to tell that the logout came back.
+      LogoutURLs:
+        - !Sub https://${Distribution.DomainName}/?signed-out
+      # Without a list, password (SRP) and custom flows are on.
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      # A removed user loses the access in one hour at most (requirement 5.4): the refresh token lasts 60 minutes, the
+      # minimum of Cognito, can be revoked at sign-out, and is never renewed.
+      EnableTokenRevocation: true
+      RefreshTokenRotation:
+        Feature: DISABLED
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 5
+      AccessTokenValidity: 5
+      RefreshTokenValidity: 60
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+        RefreshToken: minutes
+
+  # ---------------------------------------------------------------- Portal API
+  # Its AWS address is the origin of CloudFront until the own address. Every route asks for a token.
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ["apig-${R}-fndtrack-portal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      ProtocolType: HTTP
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  Authorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: !Sub ["apiga-${R}-fndtrack-portal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AuthorizerType: JWT
+      IdentitySource: [$request.header.Authorization]
+      JwtConfiguration:
+        Issuer: !GetAtt UserPool.ProviderURL
+        Audience:
+          - !Ref UserPoolClient
+
+  StateIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt StateFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  StateRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/state
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${StateIntegration}
+
+  StatePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref StateFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/state
+
+  # Who was rejected by the gateway: kept when the stack is deleted.
+  PortalAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["lg-${R}-fndtrack-portal-access-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: StateRoute
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 20
+      AccessLogSettings:
+        DestinationArn: !GetAtt PortalAccessLogGroup.Arn
+        # No token, name or email. A rejected token leaves sub empty.
+        Format: >-
+          {"requestId":"$context.requestId","time":"$context.requestTime","route":"$context.routeKey",
+          "status":"$context.status","sub":"$context.authorizer.claims.sub",
+          "latency":"$context.responseLatency","sourceIp":"$context.identity.sourceIp"}
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # ---------------------------------------------------------------- State function
+  # A layer of this stack with the same config/ folder as the one of the core stack: a layer version has no fixed ARN
+  # to name, and no ARN goes into an output.
+  RegistryLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub ["lyr-${R}-fndtrack-registry-portal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: List of registered repositories (config/repositories.json)
+      ContentUri: ../config/
+      CompatibleRuntimes: [python3.14]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete
+
+  # Who entered and read: kept when the stack is deleted.
+  StateLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  StateRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the function of the state of the repositories
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The STATE partition only. The policy of the table denies this role every other one.
+              - Sid: ReadStates
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [STATE]
+              # The store ARN carries the management account, taken from the instance key ARN. Users, groups and
+              # memberships have no account in their ARN, and any user can sign in: their wildcard is unavoidable.
+              # The boundary has to allow these three actions to this role (IB9 of the accounts baseline).
+              - Sid: GroupLookup
+                Effect: Allow
+                Action:
+                  - identitystore:GetUserId
+                  - identitystore:DescribeUser
+                  - identitystore:IsMemberInGroups
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:identitystore::${ManagementAccount}:identitystore/${IdentityStoreId}
+                    - ManagementAccount: !Select [4, !Split [":", !Ref InstanceKeyArn]]
+                  - !Sub arn:${AWS::Partition}:identitystore:::user/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::group/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::membership/*
+              - Sid: InstanceKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref InstanceKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub identitystore.${AWS::Region}.amazonaws.com
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt StateLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  StateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-state-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Serves GET /api/state
+      CodeUri: ../src/backend/
+      Handler: services.state.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt StateRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref StateLogGroup
+      Environment:
+        Variables:
+          IDENTITY_STORE_ID: !Ref IdentityStoreId
+          SECOPS_GROUP_ID: !Ref SecOpsGroupId
+          CLIENT_ID: !Ref UserPoolClient
+          HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REGISTRY_FILE: /opt/repositories.json
+          PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # ---------------------------------------------------------------- Automatic cut of the site (design 11.1)
+  CutoffLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-cutoff-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # IAM cannot limit the update to `Enabled`: this function has no public entry.
+  CutoffRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-cutoff-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the function that disables the site
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-cutoff-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DisableThisDistribution
+                Effect: Allow
+                Action:
+                  - cloudfront:GetDistributionConfig
+                  - cloudfront:UpdateDistribution
+                Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+              # The notice of the cut and, as failure destination, the notice that it failed.
+              - Sid: TellTheOwner
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CutoffLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  CutoffFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-cutoff-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Disables the distribution when the alarm of downloads fires
+      CodeUri: ../src/backend/
+      Handler: services.cutoff.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 256
+      # Three calls, each with up to three attempts of the SDK: a timeout after the update would lose the notice.
+      Timeout: 120
+      Role: !GetAtt CutoffRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref CutoffLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SNS
+            Destination: !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Environment:
+        Variables:
+          # The alarm of the edge stack, in the Region where CloudFront publishes its metrics.
+          ALARM_ARN: !Sub arn:${AWS::Partition}:cloudwatch:us-east-1:${AWS::AccountId}:alarm:alrm-useast1-fndtrack-siteabuse-org
+          DISTRIBUTION_ID: !Ref Distribution
+          ALERTS_TOPIC_ARN: !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # Only the topic of the edge stack invokes it.
+  CutoffPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CutoffFunction
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:sns:us-east-1:${AWS::AccountId}:sns-useast1-fndtrack-siteabuse-org
+
+  # ---------------------------------------------------------------- Alarms
+  PortalFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-portal5xx-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The portal answered 5xx three times or more in five minutes.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref Api
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  PortalCallsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-portalcalls-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: More than 500 requests to the portal in one hour. See its access log.
+      Namespace: AWS/ApiGateway
+      MetricName: Count
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref Api
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 500
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+# No bucket name, ARN or account ID in the outputs: the repository and its logs are public. The workflows give
+# ClientId and LoginDomain to config.json; the manual steps of SAML use UserPoolId and DistributionDomainName.
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+  ClientId:
+    Value: !Ref UserPoolClient
+  LoginDomain:
+    Value: !Sub ${LoginDomainPrefix}.auth.${AWS::Region}.amazoncognito.com
+  DistributionId:
+    Value: !Ref Distribution
+  DistributionDomainName:
+    Value: !GetAtt Distribution.DomainName

@@ -1,7 +1,8 @@
-# Plans main: builds, then creates the change set of the core stack and shows it. It never executes it: the workflow
-# `apply` does, started by hand with the plan of this run after the owner agrees. Only the plan job reaches AWS, from
-# the environment "infra". The logs, the summary and the artifacts are public: no artifact holds anything but the code
-# of this repository and its packages, and the output of AWS and SAM is never printed.
+# Plans main: builds, then creates the change sets of the stacks and shows them. It never executes one: the workflow
+# `apply` does, started by hand with the plan of this run after the owner agrees. The portal and edge stacks are left out
+# while the secrets of the SAML application are not set. Only the plan job reaches AWS, from the environment "infra". The
+# logs, the summary and the artifacts are public: no artifact holds anything but the code of this repository, its
+# packages and the built site, and the output of AWS and SAM is never printed.
 name: deploy
 
 on:
@@ -53,6 +54,24 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ steps.versions.outputs.flutter-version }}
+          channel: stable
+      - name: Build the site
+        working-directory: src/frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-web-resources-cdn
+      # apply publishes the site from here: the time the owner has to start it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: src/frontend/build/web/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   plan:
     needs: build
@@ -81,6 +100,10 @@ jobs:
           SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
+          SAML_METADATA_URL: ${{ secrets.SAML_METADATA_URL }}
+          IDENTITY_STORE_ID: ${{ secrets.IDENTITY_STORE_ID }}
+          SECOPS_GROUP_ID: ${{ secrets.SECOPS_GROUP_ID }}
+          INSTANCE_KEY_ARN: ${{ secrets.INSTANCE_KEY_ARN }}
         run: bash scripts/changesets.sh mask
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -100,10 +123,14 @@ jobs:
           aws-region: us-east-2
           mask-aws-account-id: true
       # sam and aws are the ones of the runner image: nothing is installed in the job that holds the role.
-      - name: Create the change set
+      - name: Create the change sets
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
+          SAML_METADATA_URL: ${{ secrets.SAML_METADATA_URL }}
+          IDENTITY_STORE_ID: ${{ secrets.IDENTITY_STORE_ID }}
+          SECOPS_GROUP_ID: ${{ secrets.SECOPS_GROUP_ID }}
+          INSTANCE_KEY_ARN: ${{ secrets.INSTANCE_KEY_ARN }}
         run: bash scripts/changesets.sh plan

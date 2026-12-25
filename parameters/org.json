@@ -1,3 +1,8 @@
 {
-  "MonthlyBudgetUsd": 5
+  "MonthlyBudgetUsd": 5,
+  "LoginDomainPrefix": "nubesegura-fndtrack-org",
+  "BlockedCountries": ["CN", "RU", "KP", "BY", "IR", "SY"],
+  "SiteDownloadThresholdBytes": 1073741824,
+  "SiteRequestThreshold": 50000,
+  "DataMode": "sample"
 }

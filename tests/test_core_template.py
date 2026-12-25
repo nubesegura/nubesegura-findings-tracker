@@ -229,7 +229,8 @@ def test_private_values_and_outputs() -> None:
     parameters = TEMPLATE["Parameters"]
     private = {"AlertEmail", "SecOpsRoleSuffix", "BreakGlassRoleName", "PrivateRepositoryNames"}
     assert all(parameters[name]["NoEcho"] and "Default" not in parameters[name] for name in private)
-    assert set(json.loads((ROOT / "parameters" / "org.json").read_text())) == set(parameters) - private
+    # The same file holds the public values of the portal and edge stacks.
+    assert set(parameters) - private <= set(json.loads((ROOT / "parameters" / "org.json").read_text()))
     assert set(TEMPLATE["Outputs"]) == {"ReceptionUrl"}
     text = json.dumps(TEMPLATE["Outputs"])
     assert not any(word in text for word in ("Bucket", "Arn", "AccountId"))

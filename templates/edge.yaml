@@ -1,0 +1,136 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Findings tracker, edge stack (us-east-1, the only Region where CloudFront publishes its metrics): alarm of the
+  downloads of the site and its topic, which sends the email and calls the function that disables the site.
+
+Parameters:
+  DistributionId:
+    Type: String
+    Description: ID of the distribution, output of the portal stack
+    AllowedPattern: "^E[A-Z0-9]+$"
+  SiteDownloadThresholdBytes:
+    Type: Number
+    Description: Bytes downloaded in the last 60 minutes above which the site is disabled
+    MinValue: 1
+  SiteRequestThreshold:
+    Type: Number
+    Description: Requests in the last 60 minutes above which the site is disabled
+    MinValue: 1
+  AlertEmail:
+    Type: String
+    Description: Address that receives the alarm
+    NoEcho: true
+    AllowedPattern: "^[^@ ]+@[^@ ]+[.][^@ ]+$"
+
+Rules:
+  OnlyUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: The metrics of CloudFront exist only in us-east-1
+
+Resources:
+  # Not encrypted: an alarm cannot publish with the AWS managed key and nothing confidential travels here.
+  SiteAbuseTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ["sns-${R}-fndtrack-siteabuse-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SiteAbuseTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref SiteAbuseTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowTheSiteAlarm
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref SiteAbuseTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+              ArnEquals:
+                aws:SourceArn: !Sub ["arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alrm-${R}-fndtrack-siteabuse-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - sns:Publish
+              - sns:Subscribe
+            Resource: !Ref SiteAbuseTopic
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # The mailbox has to confirm it once.
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref SiteAbuseTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # The function of the portal stack, in us-east-2. The subscription belongs to the Region of the topic.
+  CutoffSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref SiteAbuseTopic
+      Protocol: lambda
+      Endpoint: !Sub arn:${AWS::Partition}:lambda:us-east-2:${AWS::AccountId}:function:fnc-useast2-fndtrack-cutoff-org
+
+  # One alarm over two metrics of the last 60 minutes, evaluated every minute: the value is 1 when either passed its
+  # threshold. A missing value counts as 0 in a comparison.
+  SiteAbuseAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-siteabuse-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: Too much was downloaded from the site in one hour. The site disables itself; see the runbook.
+      Metrics:
+        - Id: abuse
+          Label: Above a threshold
+          Expression: !Sub (bytes > ${SiteDownloadThresholdBytes}) OR (requests > ${SiteRequestThreshold})
+          ReturnData: true
+        - Id: bytes
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/CloudFront
+              MetricName: BytesDownloaded
+              Dimensions:
+                - {Name: DistributionId, Value: !Ref DistributionId}
+                - {Name: Region, Value: Global}
+            Period: 3600
+            Stat: Sum
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/CloudFront
+              MetricName: Requests
+              Dimensions:
+                - {Name: DistributionId, Value: !Ref DistributionId}
+                - {Name: Region, Value: Global}
+            Period: 3600
+            Stat: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      # After the cut there is no traffic and no metric: the alarm has to return to OK to cut again.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref SiteAbuseTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}

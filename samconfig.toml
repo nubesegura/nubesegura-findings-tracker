@@ -1,5 +1,5 @@
 # No bucket, account ID or secret here. The workflows do not run "sam deploy": they create change sets and take from the
-# deploy section the stack name, the S3 prefix, the capabilities and the tags. The private parameters come from the
+# deploy section of each stack its name, the S3 prefix, the capabilities and the tags. The private parameters come from the
 # secrets of the environment "infra"; the others, from parameters/org.json. sam build needs python3.14 on the PATH.
 version = 0.1
 
@@ -17,4 +17,34 @@ stack_name = "stk-useast2-fndtrack-core-org"
 region = "us-east-2"
 capabilities = "CAPABILITY_NAMED_IAM"
 s3_prefix = "nubesegura-findings-tracker/core"
+tags = "team-owner=nube-segura project-name=nubesegura-findings-tracker app-name=findings-tracker repo-name=nubesegura-findings-tracker env-type=org"
+
+[portal.build.parameters]
+template_file = "templates/portal.yaml"
+build_dir = ".aws-sam/build-portal"
+
+[portal.validate.parameters]
+template_file = "templates/portal.yaml"
+region = "us-east-2"
+lint = true
+
+[portal.deploy.parameters]
+stack_name = "stk-useast2-fndtrack-portal-org"
+region = "us-east-2"
+capabilities = "CAPABILITY_NAMED_IAM"
+s3_prefix = "nubesegura-findings-tracker/portal"
+tags = "team-owner=nube-segura project-name=nubesegura-findings-tracker app-name=findings-tracker repo-name=nubesegura-findings-tracker env-type=org"
+
+[edge.build.parameters]
+template_file = "templates/edge.yaml"
+build_dir = ".aws-sam/build-edge"
+
+[edge.validate.parameters]
+template_file = "templates/edge.yaml"
+region = "us-east-1"
+lint = true
+
+[edge.deploy.parameters]
+stack_name = "stk-useast1-fndtrack-edge-org"
+region = "us-east-1"
 tags = "team-owner=nube-segura project-name=nubesegura-findings-tracker app-name=findings-tracker repo-name=nubesegura-findings-tracker env-type=org"
