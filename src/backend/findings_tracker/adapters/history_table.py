@@ -112,7 +112,8 @@ def _read_identity(tool: str, values: dict[str, Any]) -> Identity:
             return PipAuditIdentity(values["file"], values["package"], frozenset(values["identifiers"]))
         case _:
             numbers = {"number": int(values["number"]), "origin_line": int(values["origin_line"])}
-            return GitleaksIdentity(**values | numbers | {"commits": frozenset(values["commits"])})
+            fields: dict[str, Any] = values | numbers | {"commits": frozenset(values["commits"])}
+            return GitleaksIdentity(**fields)
 
 
 def _document(finding: Finding) -> dict[str, Any]:

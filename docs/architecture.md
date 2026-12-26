@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The portal and edge stacks are written and not deployed yet.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26); the rows of stage S3 and of the own address (AD) are planned.
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -61,7 +61,7 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 
 ### Stack `stk-useast2-fndtrack-portal-org` (us-east-2)
 
-Template `templates/portal.yaml`, not deployed yet. The rows of stage S3 and of the own address (AD) are planned and not in the template.
+Template `templates/portal.yaml`, deployed. The rows of stage S3 and of the own address (AD) are planned and not in the template.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
@@ -92,7 +92,7 @@ Template `templates/portal.yaml`, not deployed yet. The rows of stage S3 and of 
 
 ### Stack `stk-useast1-fndtrack-edge-org` (us-east-1)
 
-Template `templates/edge.yaml`, not deployed yet. It takes the ID of the distribution from the portal stack.
+Template `templates/edge.yaml`, deployed. It takes the ID of the distribution from the portal stack.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
@@ -110,7 +110,8 @@ Template `templates/edge.yaml`, not deployed yet. It takes the ID of the distrib
 | Resource | Owner |
 |---|---|
 | Deploy role, permissions boundary, OIDC provider, API Gateway logs role, artifacts bucket | The account baseline repository of the organization |
-| SAML application and assignment of the security team (manual), groups and Identity Store | The identity repository of the organization |
+| SAML application of the portal (created by hand in the Shared Services account: AWS allows it only in the console) | The owner, with the [runbook](runbook.md) |
+| Assignment of `SecOps` to that application, groups and Identity Store | The identity repository of the organization |
 | Rules, their severity and the scanner | The rules repository of the organization |
 | Sending jobs | Each repository, with the action of this one |
 | DNS records | The DNS repository of the organization |
