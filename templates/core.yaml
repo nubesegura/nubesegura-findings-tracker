@@ -180,6 +180,7 @@ Resources:
                 - dynamodb:ExportTableToPointInTime
                 - dynamodb:RestoreTableToPointInTime
                 - dynamodb:EnableKinesisStreamingDestination
+                - dynamodb:StartAwsBackupJob
               Resource:
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
