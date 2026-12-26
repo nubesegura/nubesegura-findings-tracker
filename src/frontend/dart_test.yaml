@@ -1,0 +1,3 @@
+tags:
+  golden:
+    description: Golden image tests. Generated and compared on Linux only.

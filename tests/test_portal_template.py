@@ -1,0 +1,100 @@
+"""Rules of the portal and edge stacks that no linter knows: design sections 7, 8, 10 and 11.1."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+from cfnlint.decode import decode  # type: ignore[import-untyped]
+
+ROOT = Path(__file__).parents[1]
+PORTAL, _ = decode(str(ROOT / "templates" / "portal.yaml"))
+EDGE, _ = decode(str(ROOT / "templates" / "edge.yaml"))
+
+
+def properties(name: str, template: Any = PORTAL) -> dict[str, Any]:
+    return template["Resources"][name]["Properties"]  # type: ignore[no-any-return]
+
+
+def of_type(kind: str) -> list[dict[str, Any]]:
+    return [r["Properties"] for r in PORTAL["Resources"].values() if r["Type"] == kind]
+
+
+def test_every_route_asks_for_a_token_of_the_pool() -> None:
+    routes = of_type("AWS::ApiGatewayV2::Route")
+    assert [route["RouteKey"] for route in routes] == ["GET /api/state"]
+    for route in routes:
+        assert (route["AuthorizationType"], route["AuthorizerId"]) == ("JWT", {"Ref": "Authorizer"})
+    assert properties("Authorizer")["JwtConfiguration"]["Audience"] == [{"Ref": "UserPoolClient"}]
+
+
+def test_a_removed_user_is_out_within_the_hour() -> None:
+    client = properties("UserPoolClient")
+    assert client["EnableTokenRevocation"] is True
+    assert client["RefreshTokenRotation"] == {"Feature": "DISABLED"}
+    assert (client["RefreshTokenValidity"], client["TokenValidityUnits"]["RefreshToken"]) == (60, "minutes")
+    assert (client["IdTokenValidity"], client["AccessTokenValidity"]) == (5, 5)
+    assert client["ExplicitAuthFlows"] == ["ALLOW_REFRESH_TOKEN_AUTH"] and not client["GenerateSecret"]
+
+
+def test_only_a_user_of_identity_center_signs_in_and_only_to_the_site() -> None:
+    client = properties("UserPoolClient")
+    assert client["CallbackURLs"] == [{"Fn::Sub": "https://${Distribution.DomainName}/"}]
+    assert client["LogoutURLs"] == [{"Fn::Sub": "https://${Distribution.DomainName}/?signed-out"}]
+    assert (client["AllowedOAuthFlows"], client["AllowedOAuthScopes"]) == (["code"], ["openid"])
+    assert client["SupportedIdentityProviders"] == [{"Ref": "IdentityProvider"}]
+    pool = properties("UserPool")
+    assert pool["UsernameConfiguration"]["CaseSensitive"] is True
+    assert pool["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"] is True
+    allow = properties("SiteBucketPolicy")["PolicyDocument"]["Statement"][0]
+    distribution = "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+    assert allow["Condition"] == {"StringEquals": {"AWS:SourceArn": {"Fn::Sub": distribution}}}
+
+
+def test_the_state_function_reads_only_the_states() -> None:
+    statements = properties("StateRole")["Policies"][0]["PolicyDocument"]["Statement"]
+    actions = {s["Sid"]: s["Action"] for s in statements if s["Sid"] != "OwnLogs"}
+    assert actions == {
+        "ReadStates": "dynamodb:Query",
+        "GroupLookup": [f"identitystore:{a}" for a in ("GetUserId", "DescribeUser", "IsMemberInGroups")],
+        "InstanceKey": "kms:Decrypt",
+    }
+    assert statements[0]["Condition"] == {"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["STATE"]}}
+    for role in of_type("AWS::IAM::Role"):
+        assert "infraboundary" in json.dumps(role["PermissionsBoundary"]) and "ManagedPolicyArns" not in role
+
+
+def test_the_site_is_cut_by_one_alarm_that_can_fire_again() -> None:
+    alarm = properties("SiteAbuseAlarm", EDGE)
+    assert alarm["TreatMissingData"] == "notBreaching"
+    assert [m["MetricStat"]["Metric"]["MetricName"] for m in alarm["Metrics"][1:]] == ["BytesDownloaded", "Requests"]
+    # The function compares the name of this alarm, and only this topic invokes it.
+    name = "alrm-useast1-fndtrack-siteabuse-org"
+    assert name in json.dumps(properties("CutoffFunction")["Environment"])
+    assert "sns-useast1-fndtrack-siteabuse-org" in json.dumps(properties("CutoffPermission")["SourceArn"])
+    assert "alrm-${R}-fndtrack-siteabuse-org" in json.dumps(alarm["AlarmName"])
+    # Either threshold fires it, it publishes in the topic, and the topic calls the function.
+    expression = "(bytes > ${SiteDownloadThresholdBytes}) OR (requests > ${SiteRequestThreshold})"
+    assert alarm["Metrics"][0]["Expression"] == {"Fn::Sub": expression}
+    assert (alarm["ComparisonOperator"], alarm["Threshold"]) == ("GreaterThanOrEqualToThreshold", 1)
+    assert alarm["AlarmActions"] == [{"Ref": "SiteAbuseTopic"}]
+    subscription = properties("CutoffSubscription", EDGE)
+    assert (subscription["Protocol"], subscription["TopicArn"]) == ("lambda", {"Ref": "SiteAbuseTopic"})
+    assert "function:fnc-useast2-fndtrack-cutoff-org" in json.dumps(subscription["Endpoint"])
+    destinations = properties("CutoffFunction")["EventInvokeConfig"]["DestinationConfig"]
+    assert list(destinations) == ["OnFailure"] and destinations["OnFailure"]["Type"] == "SNS"
+    assert "fndtrack-alerts-org" in json.dumps(destinations["OnFailure"]["Destination"])
+    cut = properties("CutoffRole")["Policies"][0]["PolicyDocument"]["Statement"][0]
+    assert cut["Action"] == ["cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution"]
+    distribution = "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+    assert cut["Resource"] == {"Fn::Sub": distribution}
+
+
+def test_no_bucket_or_arn_leaves_the_stack() -> None:
+    outputs = PORTAL["Outputs"]
+    assert set(outputs) == {"UserPoolId", "ClientId", "LoginDomain", "DistributionId", "DistributionDomainName"}
+    assert not any(word in json.dumps(outputs) for word in ("Bucket", "Arn", "arn:", "AccountId"))
+    assert "Outputs" not in EDGE
+    workflow = (ROOT / ".github" / "workflows" / "apply.yml").read_text()
+    assert "'{login_domain: $domain, client_id: $client, data_mode: $mode}" in workflow
+    private = {"SamlMetadataUrl", "IdentityStoreId", "SecOpsGroupId", "InstanceKeyArn", "PrivateRepositoryNames"}
+    assert all(PORTAL["Parameters"][name]["NoEcho"] for name in private)

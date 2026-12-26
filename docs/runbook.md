@@ -1,6 +1,13 @@
-# Runbook - Findings Tracker (stage 1)
+# Runbook - Findings Tracker (stages 1 and 2)
 
-Stack `stk-useast2-fndtrack-core-org`, Security account, `us-east-2`. Operator actions use the `CloudOps` role.
+Security account. Operator actions use the `CloudOps` role.
+
+| Stack | Region | Content |
+|---|---|---|
+| `stk-useast2-fndtrack-core-org` | us-east-2 | History, reports, reception, processing, alerts, budget |
+| `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state` and `cutoff` functions |
+| `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff` |
+
 The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
 repository names into an issue, a pull request or a log.
 
@@ -22,6 +29,16 @@ repository names into an issue, a pull request or a log.
    | `BREAK_GLASS_ROLE_NAME` | Name of the break-glass role of the baseline |
    | `PRIVATE_REPOSITORY_NAMES` | JSON object, numeric repository ID to name: `{"<id>":"<name>"}`, or `{}` |
 
+   The portal needs four more, set together once the SAML application exists (below). While none is set, the portal
+   and edge stacks are left out; with only some of them set, `deploy` stops.
+
+   | Secret | Value |
+   |---|---|
+   | `SAML_METADATA_URL` | Metadata address of the SAML application of this portal |
+   | `IDENTITY_STORE_ID` | IAM Identity Center, settings, identity source |
+   | `SECOPS_GROUP_ID` | ID of the group `SecOps` in the identity store |
+   | `INSTANCE_KEY_ARN` | ARN of the KMS key of the Identity Center instance |
+
 3. Secret of the repository: `CHECKOV_RULES_READ_TOKEN` (fine-grained, `contents: read` of the rules repository only,
    with an end date). Add it also as a Dependabot secret, so that `custom-rules-scan` runs on the pull requests of
    Dependabot.
@@ -40,7 +57,7 @@ repository names into an issue, a pull request or a log.
      gh secret set FINDINGS_INGEST_URL --repo <owner>/<repository>
    ```
 
-   `<stack>` is `stack_name` in `samconfig.toml`. Only the two test workflows of this repository use the secret.
+   `<stack>` is `stack_name` of the core stack in `samconfig.toml`. Only the two test workflows of this repository use the secret.
 
 ### What protects the deployment
 
@@ -55,11 +72,13 @@ to the repository can start `apply`, limited to `main`.**
 
 ## Deployment (not tested)
 
-1. Merge into `main`. `deploy` builds and creates the change set. It does not execute it.
+1. Merge into `main`. `deploy` builds the functions and the site and creates the change sets. It executes none.
    A change of documentation only starts no run: use "Run workflow" on `main`.
-2. Read the table in the summary of the run. Values are not shown: see them in the CloudFormation console, tab Change
+2. Read the table of each stack in the summary of the run. Values are not shown: see them in the CloudFormation console, tab Change
    sets.
 3. After the owner agrees: Actions, `apply`, "Run workflow" on `main` with the plan shown (`plan-<SHA>-<run>-<attempt>`).
+   It executes core, portal and edge in that order, then publishes the site and tests it. A run without changes in the
+   stacks is applied the same way: it publishes the site, within the 7 days that its artifact lasts.
 4. Download the logs of both runs, copy their summaries too, and search them for private values:
 
    ```bash
@@ -80,6 +99,9 @@ again).
 
 `plan` uploads the packages with `--force-upload`. `apply` uses the packages of the plan.
 
+`data_mode` of the site comes from `DataMode` in `parameters/org.json`: `sample` shows the notice of fake data. Set it
+to `real` in a pull request with the first real report.
+
 `apply` refuses a plan when `main` has moved, when there is a newer `deploy` run, when that run did not succeed or when
 the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run.
 
@@ -95,18 +117,48 @@ the change set is gone. Run `deploy` again. The two workflows share one queue wi
 8. Confirm the subscription email. While it is pending, alarms and budget notices are lost.
 9. GitHub setting 6, then the acceptance checks, **C9 first**.
 
+### First deployment of the portal (not tested)
+
+Before it: the sign-in of the controls portal is proven; the permissions boundary of the accounts baseline admits
+`iamr-*-fndtrack-*` for the three calls to the Identity Store (IB9), or `GET /api/state` answers 503 to everybody; and a
+read shows that `DescribeUser` returns `UserStatus` for a user, or everybody gets 503 too:
+
+```bash
+aws identitystore describe-user --profile <profile> --identity-store-id <id> --user-id <user id> --query UserStatus
+```
+
+In this order. Steps 2 to 4 and 8 are the owner's, by hand:
+
+1. The core stack is deployed and up to date.
+2. IAM Identity Center console (delegated administrator account, us-east-2): create a customer managed SAML 2.0
+   application "Findings tracker".
+   - ACS URL: `https://<LoginDomainPrefix of parameters/org.json>.auth.us-east-2.amazoncognito.com/saml2/idpresponse`.
+   - Audience: a provisional value; step 8 replaces it.
+   - Subject: `${user:subject}`, format `unspecified`, no other attribute. It sends the user name, which the portal
+     looks up exactly.
+3. Assign the group `SecOps` to the application, and the test user that must receive 403.
+4. Set the four secrets of the portal in the environment `infra`.
+5. Run `deploy` on `main`, read the change set of the portal and run `apply`. It creates the portal stack and publishes
+   the site. Go on with step 6 right away.
+6. Run `deploy` again. It now plans the edge stack. Run `apply`.
+7. Confirm the email of `sns-useast1-fndtrack-siteabuse-org` (us-east-1). Both subscriptions of that topic, the email
+   and the function, must show **Confirmed**.
+8. In the application: audience `urn:amazon:cognito:sp:<UserPoolId>` and start URL `https://<DistributionDomainName>/`,
+   both from the outputs of the portal stack (CloudFormation console). The sign-in does not work before this.
+9. Sign in and out with a `SecOps` user; another user is refused.
+
 ### Blocked changes
 
 The run stops, and nothing is executed, on:
 
 - any replacement, and a possible replacement caused by a change of the template itself;
-- a deletion, or a possible replacement, of the table, a bucket or a bucket policy;
-- a deletion of the two audit log groups;
+- a deletion, or a possible replacement, of the table, a bucket, a bucket policy or the user pool;
+- a deletion of an audit log group (reception, its access log, portal access log, `state`);
 - a change set with no changes listed, or one that cannot be read.
 
 A possible replacement that only comes from a value of another resource (usual for the permissions of a function when
 its code changes) is shown and does not stop. A change of the deletion protection, lifecycle, policy or retention of
-the table or the buckets is marked **CHECK** and does not stop either, because legitimate deployments need it (for example,
+the table, the buckets or the user pool is marked **CHECK** and does not stop either, because legitimate deployments need it (for example,
 the removal of an object): read it in the console before `apply`. There is no switch to skip a block: correct
 the template, or change the check in a reviewed pull request and remove it again afterwards.
 
@@ -121,6 +173,8 @@ The log shows the stack state, the logical IDs and the kind of error. Read the r
 | `REVIEW_IN_PROGRESS` | A first change set not executed. Apply it, or run `deploy` again |
 | `ROLLBACK_COMPLETE` (first creation failed) | Delete the stack, check the leftovers below, run `deploy` again |
 | `ROLLBACK_FAILED` on the first creation | See 'First creation that does not clean up' below |
+| First creation of the portal ends in `ROLLBACK_FAILED` on the user pool | Check that the pool has no users, turn its deletion protection off, delete the stack and the pool, run `deploy` again |
+| "The site is disabled: the portal stack is not executed" | See 'The site was cut'. Core was executed; after enabling the site, run `deploy` and `apply` again |
 
 #### First creation that does not clean up
 
@@ -149,7 +203,34 @@ when a working stack is deleted. Their names are fixed, so one that is left behi
    bucket names (also for their policies) and the two log group names. Read it and execute it.
 3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
 
+**Portal stack deleted.** The user pool and the log groups `lg-useast2-fndtrack-portal-access-org` and
+`/aws/lambda/fnc-useast2-fndtrack-state-org` stay. Delete the edge stack first. Then either import those three resources
+(as above, with `templates/portal.yaml`), or delete them (the login domain before the pool) before the next creation.
+A new pool or distribution means step 8 again.
+
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
+
+## The site was cut (not tested)
+
+More than the threshold of `parameters/org.json` (1 GiB downloaded or 50,000 requests in 60 minutes) puts the alarm of
+us-east-1 in ALARM, and `cutoff` disables the distribution. Two emails arrive: the alarm, and "findings tracker: site
+disabled". Reception, history and scans go on.
+
+**If the second email does not arrive in 10 minutes, the site was not cut: disable the distribution by hand**
+(CloudFront console, distribution of the portal, Disable). The same applies to an email of the alerts topic with a JSON
+record that names `fnc-useast2-fndtrack-cutoff-org`: the cut failed after its two retries. A retry that finds the site
+already disabled sends nothing, so also check the console when in doubt.
+
+To enable it again:
+
+1. Look at the metrics of the distribution (`Requests`, `BytesDownloaded`, us-east-1).
+2. Wait until the alarm `alrm-useast1-fndtrack-siteabuse-org` is OK, one hour at most: while it is in ALARM it does not
+   fire again.
+3. CloudFront console, the distribution, **Enable**. If the traffic goes on, it cuts again.
+
+While it is disabled, `apply` neither publishes nor tests the site (run `deploy` and `apply` again after enabling it)
+and does not execute the portal stack: an update could enable it without notice. **The same
+holds for an update by any other way** (console, "Continue update rollback"): check `Enabled` after it.
 
 ## A report was not processed (not tested)
 
@@ -226,6 +307,11 @@ aws apigatewayv2 update-stage --api-id <id of apig-useast2-fndtrack-ingest-org> 
 
 To open it again, use `ThrottlingRateLimit=2,ThrottlingBurstLimit=50`. A deployment that does not change the stage
 leaves the 0 in place. The sending step of each pilot retries and then warns; the next run sends the state again.
+
+## Cut the portal API (not tested)
+
+To stop it by hand, set the limit of `apig-useast2-fndtrack-portal-org` to 0 as above; to open it again, use
+`ThrottlingRateLimit=2,ThrottlingBurstLimit=20`.
 
 ## Remove an object or empty a bucket (not tested)
 

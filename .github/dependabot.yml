@@ -26,6 +26,18 @@ updates:
         patterns:
           - '*'
 
+  - package-ecosystem: pub
+    directories:
+      - /src/frontend
+    patterns:
+      - '*'
+    multi-ecosystem-group: weekly
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+
   - package-ecosystem: github-actions
     directories:
       - /

@@ -18,6 +18,10 @@ SECRETS = {
     "SECOPS_ROLE_SUFFIX": "0123456789abcdef",
     "BREAK_GLASS_ROLE_NAME": "hidden-break-glass",
     "PRIVATE_REPOSITORY_NAMES": '{"1":"hidden-repository"}',
+    "SAML_METADATA_URL": "https://example.com/metadata",
+    "IDENTITY_STORE_ID": "d-0123456789",
+    "SECOPS_GROUP_ID": "11111111-2222-3333-4444-555555555555",
+    "INSTANCE_KEY_ARN": f"arn:aws:kms:us-east-2:{ACCOUNT}:key/11111111-2222-3333-4444-555555555555",
 }
 # One of each value of C13, plus the private parameters: the fake tools put all of them in every answer.
 LEAKS = [
@@ -40,10 +44,19 @@ changes = [{"ResourceChange": c | {"PhysicalResourceId": leaks}} for c in json.l
 if args[0] == "api":
     answers = json.loads(os.environ["GH"])
     print(next(json.dumps(v) if k != "commits/main" else v for k, v in answers.items() if args[1].endswith(k)))
+elif "get-distribution-config" in args:
+    print(os.environ.get("ENABLED") or "True")
 elif "describe-stacks" in args:
+    stack = args[args.index("--stack-name") + 1]
+    if stack.split("-")[-2] in os.environ.get("MISSING", "").split():
+        sys.exit(f"An error occurred (ValidationError): Stack with id {stack} does not exist")
     print("UPDATE_COMPLETE")
 elif "describe-change-set" in args:
-    print(json.dumps({"Status": "CREATE_COMPLETE", "ExecutionStatus": "AVAILABLE", "StatusReason": leaks,
+    stack = args[args.index("--stack-name") + 1].split("-")[-2]
+    status, reason = "CREATE_COMPLETE", leaks
+    if stack in os.environ.get("UNCHANGED", "").split():
+        status, reason = "FAILED", "The submitted information didn't contain changes."
+    print(json.dumps({"Status": status, "ExecutionStatus": "AVAILABLE", "StatusReason": reason,
                       "Parameters": leaks, "Changes": changes}))
 elif "get-parameter" in args:
     print("hidden-bucket")
@@ -67,26 +80,35 @@ def detail(name: str, recreation: str, evaluation: str = "Static") -> Any:
 
 
 def run(
-    tmp: Path, *arguments: str, changes: list[Any] | None = None, fail: str = "", gh: dict[str, Any] | None = None
+    tmp: Path,
+    *arguments: str,
+    changes: list[Any] | None = None,
+    fail: str = "",
+    gh: dict[str, Any] | None = None,
+    extra: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     """The exit code and what a person could read."""
     for tool in ("aws", "sam", "gh"):
         (tmp / tool).write_text(FAKE)
         (tmp / tool).chmod(0o755)
     changes = [change("IngestStage", "AWS::ApiGatewayV2::Stage")] if changes is None else changes
-    env = SECRETS | {
-        "PATH": f"{tmp}:{os.environ['PATH']}",
-        "RUNNER_TEMP": str(tmp),
-        "CHANGES": json.dumps(changes),
-        "GH": json.dumps(gh or {}),
-        "GITHUB_REPOSITORY": "org/tracker",
-        "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
-        "GITHUB_SHA": SHA,
-        "GITHUB_RUN_NUMBER": "7",
-        "GITHUB_RUN_ATTEMPT": "1",
-        "LEAKS": json.dumps(LEAKS),
-        "FAIL": fail,
-    }
+    env = (
+        SECRETS
+        | {
+            "PATH": f"{tmp}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp),
+            "CHANGES": json.dumps(changes),
+            "GH": json.dumps(gh or {}),
+            "GITHUB_REPOSITORY": "org/tracker",
+            "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+            "GITHUB_SHA": SHA,
+            "GITHUB_RUN_NUMBER": "7",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "LEAKS": json.dumps(LEAKS),
+            "FAIL": fail,
+        }
+        | (extra or {})
+    )
     script = ["bash", str(ROOT / "scripts/changesets.sh"), *arguments]
     result = subprocess.run(script, env=env, capture_output=True, text=True, timeout=60)  # noqa: S603
     summary = tmp / "summary"
@@ -106,6 +128,8 @@ def test_the_mask_hides_every_private_value(tmp_path: Path) -> None:
     masked = {line.removeprefix("::add-mask::") for line in shown.splitlines()}
     assert code == 0
     assert {ACCOUNT, "hidden-repository", "hidden-break-glass", "0123456789abcdef", "owner@example.com"} <= masked
+    portal = ("SAML_METADATA_URL", "IDENTITY_STORE_ID", "SECOPS_GROUP_ID", "INSTANCE_KEY_ARN")
+    assert {SECRETS[name] for name in portal} <= masked
     assert_nothing_private(shown)
 
 
@@ -131,6 +155,8 @@ REMOVED_TABLE = change("HistoryTable", TABLE, "Remove", "")
 def test_a_replacement_or_the_loss_of_data_stops_both_steps(tmp_path: Path) -> None:
     for changes in (
         [REMOVED_TABLE],
+        [change("UserPool", "AWS::Cognito::UserPool", "Remove", "")],
+        [change("StateLogGroup", LOGS, "Remove", "")],
         [change("Reports", "AWS::S3::Bucket", replacement="Conditional")],
         [change("Policy", "AWS::S3::BucketPolicy", "Remove", "")],
         [change("Queue", "AWS::SQS::Queue", replacement="True")],
@@ -157,8 +183,31 @@ def test_a_routine_change_runs_and_a_change_of_protection_is_marked(tmp_path: Pa
 
     code, shown = run(tmp_path, "apply", PLAN, changes=[routine, policy])
 
-    assert code == 0 and "Stack deployed" in shown, shown
+    assert code == 0, shown
+    for stack in ("useast2-fndtrack-core", "useast2-fndtrack-portal", "useast1-fndtrack-edge"):
+        assert f"Stack deployed: stk-{stack}-org" in shown, shown
     assert "**CHECK: ResourcePolicy**" in shown and "CHECK before apply:** 1 " in shown, shown
+
+
+def test_the_portal_waits_for_its_secrets_and_a_cut_site_is_not_enabled_again(tmp_path: Path) -> None:
+    none = dict.fromkeys(("SAML_METADATA_URL", "IDENTITY_STORE_ID", "SECOPS_GROUP_ID", "INSTANCE_KEY_ARN"), "")
+    missing = none | {"MISSING": "portal edge"}
+
+    for arguments in (["plan"], ["apply", PLAN]):
+        code, shown = run(tmp_path, *arguments, extra=missing)
+        assert code == 0 and "fndtrack-portal-org" not in shown and "fndtrack-edge-org" not in shown, shown
+    assert run(tmp_path, "plan", extra={"IDENTITY_STORE_ID": ""})[0] != 0
+    assert run(tmp_path, "plan", extra=none)[0] != 0  # the portal stack exists
+
+    code, shown = run(tmp_path, "apply", PLAN, extra={"ENABLED": "False"})
+    assert code != 0 and "The site is disabled" in shown, shown
+    assert "Stack deployed: stk-useast2-fndtrack-portal-org" not in shown, shown
+    assert_nothing_private(shown)
+
+    # Cut, with no change of the portal: core is executed and the site is left as it is.
+    code, shown = run(tmp_path, "apply", PLAN, extra={"ENABLED": "False", "UNCHANGED": "portal edge"})
+    assert code == 0 and "not published and not tested" in shown, shown
+    assert "Stack deployed: stk-useast2-fndtrack-core-org" in shown and not (tmp_path / "outputs.json").exists()
 
 
 def test_the_gates_reject(tmp_path: Path) -> None:
