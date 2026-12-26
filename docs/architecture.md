@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The portal and edge stacks are written and not deployed yet.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26); the rows of stage S3 and of the own address (AD) are planned.
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -61,7 +61,7 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 
 ### Stack `stk-useast2-fndtrack-portal-org` (us-east-2)
 
-Template `templates/portal.yaml`, not deployed yet. The rows of stage S3 and of the own address (AD) are planned and not in the template.
+Template `templates/portal.yaml`, deployed. The rows of stage S3 and of the own address (AD) are planned and not in the template.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
@@ -92,7 +92,7 @@ Template `templates/portal.yaml`, not deployed yet. The rows of stage S3 and of 
 
 ### Stack `stk-useast1-fndtrack-edge-org` (us-east-1)
 
-Template `templates/edge.yaml`, not deployed yet. It takes the ID of the distribution from the portal stack.
+Template `templates/edge.yaml`, deployed. It takes the ID of the distribution from the portal stack.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|

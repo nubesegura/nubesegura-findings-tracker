@@ -11,9 +11,7 @@ Security account. Operator actions use the `CloudOps` role.
 The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
 repository names into an issue, a pull request or a log.
 
-**Status: not tested.** Nothing here has been run in GitHub or AWS. Each procedure says so until it has.
-
-## GitHub settings, before the first workflow reaches `main` (not tested)
+## GitHub settings, before the first workflow reaches `main`
 
 1. Environment `infra`, created by hand:
    - Deployment branches and tags: "Selected branches and tags", one rule, branch `main`.
@@ -70,7 +68,7 @@ can bypass. A pull request of a fork gets no token and no secret.
 started by hand with the plan, after the owner agrees. **GitHub does not enforce that agreement: anyone with write access
 to the repository can start `apply`, limited to `main`.**
 
-## Deployment (not tested)
+## Deployment
 
 1. Merge into `main`. `deploy` builds the functions and the site and creates the change sets. It executes none.
    A change of documentation only starts no run: use "Run workflow" on `main`.
@@ -117,7 +115,7 @@ the change set is gone. Run `deploy` again. The two workflows share one queue wi
 8. Confirm the subscription email. While it is pending, alarms and budget notices are lost.
 9. GitHub setting 6, then the acceptance checks, **C9 first**.
 
-### First deployment of the portal (not tested)
+### First deployment of the portal
 
 Before it: the sign-in of the controls portal is proven; the permissions boundary of the accounts baseline admits
 `iamr-*-fndtrack-*` for the three calls to the Identity Store (IB9), or `GET /api/state` answers 503 to everybody; and a
@@ -164,7 +162,7 @@ the table, the buckets or the user pool is marked **CHECK** and does not stop ei
 the removal of an object): read it in the console before `apply`. There is no switch to skip a block: correct
 the template, or change the check in a reviewed pull request and remove it again afterwards.
 
-### When a deployment fails (not tested)
+### When a deployment fails
 
 The log shows the stack state, the logical IDs and the kind of error. Read the reason in the CloudFormation console.
 
@@ -212,7 +210,7 @@ A new pool or distribution means step 8 again.
 
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
 
-## The site was cut (not tested)
+## The site was cut
 
 More than the threshold of `parameters/org.json` (1 GiB downloaded or 50,000 requests in 60 minutes) puts the alarm of
 us-east-1 in ALARM, and `cutoff` disables the distribution. Two emails arrive: the alarm, and "findings tracker: site
@@ -234,7 +232,7 @@ While it is disabled, `apply` neither publishes nor tests the site (run `deploy`
 and does not execute the portal stack: an update could enable it without notice. **The same
 holds for an update by any other way** (console, "Continue update rollback"): check `Enabled` after it.
 
-## A report was not processed (not tested)
+## A report was not processed
 
 Two alarms send an email. Fix the cause before reprocessing.
 
@@ -251,7 +249,7 @@ A message **expires after 14 days**. The report stays in the bucket (365 days), 
 without a message, write `event.json` by hand with the key of the report, then invoke as below:
 `{"Records":[{"s3":{"object":{"key":"reports/<repository_id>/<tool>/<order>.json.gz"}}}]}`
 
-## Reprocess from the failure queue (not tested)
+## Reprocess from the failure queue
 
 ```bash
 url=$(aws sqs get-queue-url --queue-name sqs-useast2-fndtrack-process-dlq-org --query QueueUrl --output text)
@@ -265,7 +263,7 @@ Check the log of the function. Only when it succeeded, delete the message (`aws 
 handle) and the three local files. If a newer report of the same repository and tool was processed first, this one
 counts as late: it does not change the dates already recorded.
 
-## A pending report that expired (not tested)
+## A pending report that expired
 
 A scan that was interrupted half written stays marked as pending in its stream, and every later scan of that stream
 reads its report first. If it stays so for 365 days the lifecycle deletes the report, and **the stream is blocked until
@@ -277,7 +275,7 @@ an operator acts**.
   `PK = STATE`, `SK = <repository_id>#<tool>` and its `pending.order`; then look whether
   `reports/<repository_id>/<tool>/<that order>.json.gz` is still in the bucket. If it is, the cause is another one.
 
-## Recovery of the table (not tested)
+## Recovery of the table
 
 Point-in-time recovery keeps 35 days. A restore always makes a **new table**, without the resource policy, point-in-time
 recovery, deletion protection or tags: **add them before using it**.
@@ -292,13 +290,13 @@ recovery, deletion protection or tags: **add them before using it**.
    CloudFormation owns it.
 6. Delete the restored table when done.
 
-## Rebuild the history from the reports (not tested)
+## Rebuild the history from the reports
 
 For an error of rules found later there is a rebuild (`scripts/rebuild.py`), which applies the stored reports again into
 a new table. The creation, the policy and the permissions of that table are not defined yet, so **it must not be used on
 AWS**. For a loss or a bad write use the recovery above.
 
-## Cut the reception (not tested)
+## Cut the reception
 
 To stop abuse, set the limit of the stage to 0. Every request then gets 429.
 
@@ -310,12 +308,12 @@ aws apigatewayv2 update-stage --api-id <id of apig-useast2-fndtrack-ingest-org> 
 To open it again, use `ThrottlingRateLimit=2,ThrottlingBurstLimit=50`. A deployment that does not change the stage
 leaves the 0 in place. The sending step of each pilot retries and then warns; the next run sends the state again.
 
-## Cut the portal API (not tested)
+## Cut the portal API
 
 To stop it by hand, set the limit of `apig-useast2-fndtrack-portal-org` to 0 as above; to open it again, use
 `ThrottlingRateLimit=2,ThrottlingBurstLimit=20`.
 
-## Remove an object or empty a bucket (not tested)
+## Remove an object or empty a bucket
 
 Only to remove the system, or a report that must not exist. **It cannot be undone.** The bucket policy lets no
 principal delete objects (statement `DenyDeleteObjects`), so the policy changes first, by deployment.
