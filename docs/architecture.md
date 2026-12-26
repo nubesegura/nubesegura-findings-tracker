@@ -110,7 +110,8 @@ Template `templates/edge.yaml`, not deployed yet. It takes the ID of the distrib
 | Resource | Owner |
 |---|---|
 | Deploy role, permissions boundary, OIDC provider, API Gateway logs role, artifacts bucket | The account baseline repository of the organization |
-| SAML application and assignment of the security team (manual), groups and Identity Store | The identity repository of the organization |
+| SAML application of the portal (created by hand in the Shared Services account: AWS allows it only in the console) | The owner, with the [runbook](runbook.md) |
+| Assignment of `SecOps` to that application, groups and Identity Store | The identity repository of the organization |
 | Rules, their severity and the scanner | The rules repository of the organization |
 | Sending jobs | Each repository, with the action of this one |
 | DNS records | The DNS repository of the organization |

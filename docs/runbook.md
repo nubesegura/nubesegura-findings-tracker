@@ -127,16 +127,18 @@ read shows that `DescribeUser` returns `UserStatus` for a user, or everybody get
 aws identitystore describe-user --profile <profile> --identity-store-id <id> --user-id <user id> --query UserStatus
 ```
 
-In this order. Steps 2 to 4 and 8 are the owner's, by hand:
+In this order. Steps 2, 4 and 8 are the owner's, by hand:
 
 1. The core stack is deployed and up to date.
-2. IAM Identity Center console (delegated administrator account, us-east-2): create a customer managed SAML 2.0
-   application "Findings tracker".
+2. IAM Identity Center console of the Shared Services account (delegated administrator, us-east-2): create a customer
+   managed SAML 2.0 application "Findings tracker". Do not assign any group there: see step 3.
    - ACS URL: `https://<LoginDomainPrefix of parameters/org.json>.auth.us-east-2.amazoncognito.com/saml2/idpresponse`.
    - Audience: a provisional value; step 8 replaces it.
    - Subject: `${user:subject}`, format `unspecified`, no other attribute. It sends the user name, which the portal
      looks up exactly.
-3. Assign the group `SecOps` to the application, and the test user that must receive 403.
+3. The identity repository of the organization assigns the group `SecOps` to the application, as code. If it is not ready,
+   assign it in the console and remove that assignment before the code creates it. The test user that must receive 403 is
+   assigned by hand and removed after the checks.
 4. Set the four secrets of the portal in the environment `infra`.
 5. Run `deploy` on `main`, read the change set of the portal and run `apply`. It creates the portal stack and publishes
    the site. Go on with step 6 right away.
