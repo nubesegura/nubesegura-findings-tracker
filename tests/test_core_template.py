@@ -145,7 +145,7 @@ TABLE_ROWS: list[tuple[str, set[str]]] = [
     ("Scan PartiQLSelect SearchVectors", {"breakglass"}),
     ("PutItem", {"process"}),
     ("UpdateItem PartiQLInsert PartiQLUpdate PartiQLDelete DeleteItem BatchWriteItem", set()),
-    ("CreateBackup ExportTableToPointInTime RestoreTableToPointInTime StartAwsBackupJob", {"breakglass"}),
+    ("CreateBackup ExportTableToPointInTime RestoreTableToPointInTime", {"breakglass"}),
     ("EnableKinesisStreamingDestination", {"breakglass"}),
 ]
 TABLE_ACCESS = {action: allowed for actions, allowed in TABLE_ROWS for action in actions.split()}
