@@ -19,7 +19,7 @@ from services.ingest.app import App, build
 ROOT = Path(__file__).parents[2]
 NOW = datetime(2030, 1, 15, tzinfo=UTC)
 REPOSITORY_ID = 1482442696  # the private repository of the list
-ENVIRON = {"REPORTS_BUCKET": "sample-bucket", "REGISTRY_FILE": str(ROOT / "config/repositories.json")}
+ENVIRON = {"REPORTS_BUCKET": "sample-bucket", "REGISTRY_FILE": str(ROOT / "tests/data/repositories.json")}
 SAMPLE = (ROOT / "samples/gitleaks/appeared.json").read_bytes()
 
 

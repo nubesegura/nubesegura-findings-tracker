@@ -5,10 +5,14 @@ import '../api/api_client.dart';
 import '../l10n/app_localizations.dart';
 import '../session/return_address.dart';
 import '../session/session.dart';
+import '../ui/finding_screen.dart';
+import '../ui/findings_screen.dart';
 import '../ui/message_view.dart';
 import '../ui/repositories_screen.dart';
 import '../ui/sample_strip.dart';
+import '../ui/scans_screen.dart';
 import 'app_theme.dart';
+import 'portal.dart';
 
 /// The portal: login screens without a session, the router with one.
 class PortalApp extends StatefulWidget {
@@ -109,21 +113,51 @@ class _PortalAppState extends State<PortalApp> {
   }
 
   GoRouter _buildRouter() {
+    // Dropped with the router, so a new session starts without filters.
+    final Portal portal = Portal(session: widget.session, api: widget.api);
     return GoRouter(
       // The session already put the screen to open in the address.
       initialLocation: widget.session.browser.location.fragment,
       overridePlatformDefaultLocation: true,
       onException: (_, _, GoRouter router) => router.go(repositoriesPath),
+      // An address never carries filters or anything else.
+      redirect: (_, GoRouterState state) =>
+          state.uri.hasQuery ? state.uri.path : null,
       routes: <RouteBase>[
-        GoRoute(
-          path: repositoriesPath,
-          // Its address never carries anything.
-          redirect: (_, GoRouterState state) =>
-              state.uri.hasQuery ? repositoriesPath : null,
-          builder: (BuildContext context, _) =>
-              RepositoriesScreen(session: widget.session, api: widget.api),
+        _destination(repositoriesPath, RepositoriesScreen(portal: portal)),
+        _destination(
+          findingsPath,
+          FindingsScreen(portal: portal),
+          routes: <RouteBase>[
+            GoRoute(
+              path: ':id',
+              builder: (_, GoRouterState state) {
+                final String id = state.pathParameters['id']!;
+                return FindingScreen(
+                  key: ValueKey<String>(id),
+                  portal: portal,
+                  id: id,
+                );
+              },
+            ),
+          ],
         ),
+        _destination(scansPath, ScansScreen(portal: portal)),
       ],
+    );
+  }
+
+  /// A screen of the menu: it changes without a transition.
+  GoRoute _destination(
+    String path,
+    Widget screen, {
+    List<RouteBase> routes = const <RouteBase>[],
+  }) {
+    return GoRoute(
+      path: path,
+      pageBuilder: (_, GoRouterState state) =>
+          NoTransitionPage<void>(key: state.pageKey, child: screen),
+      routes: routes,
     );
   }
 }

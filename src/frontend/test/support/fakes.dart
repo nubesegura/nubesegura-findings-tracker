@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:findings_tracker/api/api_client.dart';
 import 'package:findings_tracker/app/app.dart';
@@ -7,6 +8,7 @@ import 'package:findings_tracker/config/app_config.dart';
 import 'package:findings_tracker/session/browser.dart';
 import 'package:findings_tracker/session/session.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +24,11 @@ class FakeBrowser implements Browser {
   Uri? left;
   int announced = 0;
   void Function()? elsewhere;
+
+  final Map<String, Uint8List> saved = <String, Uint8List>{};
+
+  @override
+  void saveFile(String name, Uint8List bytes) => saved[name] = bytes;
 
   @override
   void replaceAddress(Uri address) => location = address;
@@ -130,6 +137,141 @@ List<Object?> sampleRepositories() {
   ];
 }
 
+String findingId(int n) => n.toRadixString(16).padLeft(32, '0');
+
+Map<String, Object?> finding(
+  int n, {
+  String rule = 'SC-SAMPLE-001',
+  String? severity,
+  String state = 'open',
+  String tool = 'checkov',
+  String file = 'template.yaml',
+  int? line,
+  String? resource,
+  String? package,
+  List<String> versions = const <String>[],
+  int days = 1,
+  bool overdue = false,
+  String? repository = 'demo-web',
+  int repositoryId = 900001,
+}) => <String, Object?>{
+  'finding_id': findingId(n),
+  'repository_id': repositoryId,
+  'repository': repository,
+  'tool': tool,
+  'rule': rule,
+  'rule_name': null,
+  'severity': severity,
+  'state': state,
+  'file': file,
+  'line': line,
+  'resource': resource,
+  'package': package,
+  'versions': versions,
+  'fix_versions': <String>[],
+  'check_status': null,
+  'days_open': days,
+  'overdue': overdue,
+};
+
+/// The invented findings of the wireframe.
+List<Object?> sampleFindings() => <Object?>[
+  finding(
+    1,
+    rule: 'generic-api-key',
+    severity: 'critical',
+    tool: 'gitleaks',
+    file: 'src/sample.txt',
+    days: 13,
+    overdue: true,
+  ),
+  finding(
+    2,
+    rule: 'SAMPLE-2026-0001',
+    severity: 'high',
+    state: 'reopened',
+    tool: 'pip-audit',
+    file: 'requirements.txt',
+    package: 'samplelib',
+    versions: <String>['1.0.0'],
+    days: 3,
+  ),
+  finding(3, days: 40),
+];
+
+Map<String, Object?> event(String type, String at, String commit) =>
+    <String, Object?>{
+      'type': type,
+      'at': at,
+      'commit': commit,
+      'tool_version': '1.0',
+    };
+
+/// The finding of the wireframe: opened, no longer reported and back.
+Map<String, Object?> reopenedDetail() => <String, Object?>{
+  ...sampleFindings()[1]! as Map<String, Object?>,
+  'last_seen': '2026-12-20T10:05:00+00:00',
+  'history': <Object?>[
+    event('opened', '2026-12-01T16:20:00+00:00', 'a1b2c3d4e5f6'),
+    event('solved', '2026-12-12T09:40:00+00:00', 'b2c3d4e5f6a1'),
+    event('reopened', '2026-12-20T10:05:00.123456+00:00', 'c3d4e5f6a1b2'),
+  ],
+};
+
+Map<String, Object?> solvedDetail() => <String, Object?>{
+  ...finding(
+    4,
+    rule: 'SC-SAMPLE-002',
+    severity: 'medium',
+    state: 'solved',
+    line: 12,
+    resource: 'AWS::S3::Bucket.SampleBucket',
+    days: 11,
+  ),
+  'last_seen': '2026-12-01T16:20:00+00:00',
+  'history': <Object?>[
+    event('opened', '2026-12-01T16:20:00+00:00', 'a1b2c3d4e5f6'),
+    event('solved', '2026-12-12T09:40:00+00:00', 'b2c3d4e5f6a1'),
+  ],
+};
+
+String scanRun(int n) => '0001-${'$n'.padLeft(10, '0')}-0001';
+
+Map<String, Object?> scan(
+  int n, {
+  String at = '2026-12-22T10:05:00+00:00',
+  String tool = 'gitleaks',
+  String commit = 'd4e5f6a1b2c3',
+  String outcome = 'processed',
+  String report = 'available',
+  Object? findings,
+  String? repository = 'demo-web',
+}) => <String, Object?>{
+  'repository_id': 900001,
+  'repository': repository,
+  'tool': tool,
+  'run': scanRun(n),
+  'at': at,
+  'commit': commit,
+  'tool_version': outcome == 'failed' ? null : '1.0',
+  'outcome': outcome,
+  'reason': outcome == 'failed' ? 'tool_error' : null,
+  'report': report,
+  'findings_count': findings,
+};
+
+List<Object?> sampleScans() => <Object?>[
+  scan(3, findings: 1),
+  scan(2, tool: 'pip-audit', outcome: 'failed', report: 'not_kept'),
+  scan(
+    1,
+    at: '2025-12-15T08:00:00+00:00',
+    commit: '9f8e7d6c5b4a',
+    report: 'deleted',
+    findings: 0,
+  ),
+];
+
 /// Login service and API in memory.
 class FakeBackend {
   int stateStatus = 200;
@@ -141,6 +283,21 @@ class FakeBackend {
   Completer<void>? tokenGate;
   final List<http.Request> requests = <http.Request>[];
   int issued = 0;
+
+  int findingsStatus = 200;
+
+  /// Answers the requests of a following page.
+  int moreStatus = 200;
+  int detailStatus = 200;
+  int scansStatus = 200;
+  int reportStatus = 200;
+  String reportCode = 'not_found';
+  Completer<void>? reportGate;
+
+  /// The pages of each list: the first one and then one for each cursor.
+  List<List<Object?>> findingPages = <List<Object?>>[sampleFindings()];
+  List<List<Object?>> scanPages = <List<Object?>>[sampleScans()];
+  Map<String, Object?> detail = reopenedDetail();
 
   late final http.Client client = MockClient(_handle);
 
@@ -184,10 +341,57 @@ class FakeBackend {
           );
         }
         return _json(<String, Object?>{'repositories': repositories});
+      case '/api/findings':
+        if (findingsStatus != 200) return _failure(findingsStatus);
+        if (moreStatus != 200 && _page(request) > 0) {
+          return _failure(moreStatus);
+        }
+        // No finding of the samples has this severity.
+        if (request.url.queryParameters['severity'] == 'low') {
+          return _json(<String, Object?>{
+            'total': 0,
+            'findings': <Object?>[],
+            'next': null,
+          });
+        }
+        final int page = _page(request);
+        return _json(<String, Object?>{
+          'generated_at': '2026-12-23T00:00:00+00:00',
+          'total': findingPages.expand((List<Object?> p) => p).length,
+          'findings': findingPages[page],
+          'next': page + 1 < findingPages.length ? _cursor(page + 1) : null,
+        });
+      case '/api/scans':
+        if (scansStatus != 200) return _failure(scansStatus);
+        final int page = _page(request);
+        return _json(<String, Object?>{
+          'scans': scanPages[page],
+          'next': page + 1 < scanPages.length ? _cursor(page + 1) : null,
+        });
+      case final String path when path.endsWith('/report'):
+        await reportGate?.future;
+        if (reportStatus != 200) return _failure(reportStatus, reportCode);
+        return http.Response('{"sample":true}', 200);
+      case final String path when path.startsWith('/api/findings/'):
+        if (detailStatus != 200) return _failure(detailStatus);
+        return _json(detail);
       default:
         return http.Response('', 404);
     }
   }
+
+  /// A cursor with the characters that an address has to encode.
+  static String _cursor(int page) => '$page#2026-12-01T00:00:00+00:00';
+
+  static int _page(http.Request request) {
+    final String? cursor = request.url.queryParameters['cursor'];
+    return cursor == null ? 0 : int.parse(cursor.split('#').first);
+  }
+
+  http.Response _failure(int status, [String code = 'error']) => http.Response(
+    jsonEncode(<String, String>{'code': code, 'reference': 'ref-1234'}),
+    status,
+  );
 
   http.Response _json(Object body) => http.Response(jsonEncode(body), 200);
 }
@@ -250,5 +454,12 @@ Future<void> open(
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   await h.signedIn();
   await tester.pumpWidget(h.app(mode));
+  await tester.pumpAndSettle();
+}
+
+/// Goes to a screen of the site, as a typed or shared address would.
+Future<void> goTo(WidgetTester tester, String path) async {
+  final BuildContext context = tester.element(find.byType(Scaffold).first);
+  GoRouter.of(context).go(path);
   await tester.pumpAndSettle();
 }

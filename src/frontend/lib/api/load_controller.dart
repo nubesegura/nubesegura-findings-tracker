@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../session/session.dart';
 import 'api_client.dart';
+import 'json.dart';
 
 sealed class LoadState<T> {
   const LoadState();
@@ -80,5 +81,130 @@ class LoadController<T> extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     super.dispose();
+  }
+}
+
+/// The pages of a list loaded so far.
+class Paged<T> {
+  const Paged(
+    this.items, {
+    required this.next,
+    required this.total,
+    required this.pages,
+    this.moreFailure,
+  });
+
+  final List<T> items;
+
+  /// Null when the list is complete.
+  final String? next;
+  final int? total;
+  final int pages;
+
+  /// Why the following page could not be loaded.
+  final ApiFailure? moreFailure;
+}
+
+/// A list that loads page by page, on demand. A refresh asks again for as many
+/// pages as are shown.
+class PagedController<T> extends LoadController<Paged<T>> {
+  factory PagedController({
+    required Future<PageResult<T>> Function(String? cursor) page,
+    required Object Function(T item) key,
+  }) {
+    late final PagedController<T> controller;
+    return controller = PagedController<T>._(
+      () => controller._collect(),
+      page,
+      key,
+    );
+  }
+
+  PagedController._(super.fetch, this._page, this._key);
+
+  final Future<PageResult<T>> Function(String? cursor) _page;
+  final Object Function(T item) _key;
+  bool _loadingMore = false;
+
+  Future<Paged<T>> _collect() async {
+    final LoadState<Paged<T>> shown = state;
+    final int wanted = shown is Loaded<Paged<T>> ? shown.data.pages : 1;
+    Paged<T> list = _added(
+      Paged<T>(<T>[], next: null, total: null, pages: 0),
+      await _page(null),
+      null,
+    );
+    while (list.pages < wanted && list.next != null) {
+      list = _added(list, await _page(list.next), list.next);
+    }
+    return list;
+  }
+
+  /// A row that moved between two requests is not shown twice.
+  Paged<T> _added(Paged<T> list, PageResult<T> page, String? cursor) {
+    // A server that repeats a cursor would be asked without end.
+    if (cursor != null && page.next == cursor) {
+      throw const ApiFailure(ApiFailureKind.unexpected);
+    }
+    final Set<Object> known = list.items.map(_key).toSet();
+    return Paged<T>(
+      <T>[
+        ...list.items,
+        ...page.items.where((T item) => known.add(_key(item))),
+      ],
+      next: page.next,
+      total: page.total,
+      pages: list.pages + 1,
+    );
+  }
+
+  Future<void> loadMore() async {
+    final LoadState<Paged<T>> shown = state;
+    if (_loadingMore || shown is! Loaded<Paged<T>>) return;
+    final String? cursor = shown.data.next;
+    if (cursor == null) return;
+    _loadingMore = true;
+    final int request = _newest;
+    LoadState<Paged<T>> outcome;
+    try {
+      if (shown.data.moreFailure != null) _set(_moreState(shown, null));
+      outcome = Loaded<Paged<T>>(
+        _added(shown.data, await _page(cursor), cursor),
+        throttled: shown.throttled,
+      );
+    } on ApiFailure catch (failure) {
+      outcome = failure.kind == ApiFailureKind.forbidden
+          ? Failed<Paged<T>>(failure)
+          : _moreState(shown, failure);
+    } on SessionEnded {
+      return;
+    } finally {
+      _loadingMore = false;
+    }
+    // The list was loaded anew, or is being loaded: this page belongs to the
+    // old one. A refusal of access removes the data whatever its order.
+    final LoadState<Paged<T>> current = state;
+    final bool same =
+        current is Loaded<Paged<T>> &&
+        identical(current.data.items, shown.data.items);
+    if (outcome is Failed<Paged<T>> || (request == _newest && same)) {
+      _set(outcome);
+    } else if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  Loaded<Paged<T>> _moreState(Loaded<Paged<T>> shown, ApiFailure? failure) {
+    final Paged<T> list = shown.data;
+    return Loaded<Paged<T>>(
+      Paged<T>(
+        list.items,
+        next: list.next,
+        total: list.total,
+        pages: list.pages,
+        moreFailure: failure,
+      ),
+      throttled: shown.throttled,
+    );
   }
 }

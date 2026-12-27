@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26); the rows of stage S3 and of the own address (AD) are planned.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26). The templates also hold stage S3, pending deployment; the rows of the own address (AD) are planned.
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -34,7 +34,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 
 Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resolved at deployment. Every resource that accepts tags has `team-owner=nube-segura`, `project-name=nubesegura-findings-tracker`, `app-name=findings-tracker`, `repo-name=nubesegura-findings-tracker` and `env-type=org`. There is one environment.
 
-**When:** S1, S2, S3 = stage; AD = own address, before S3.
+**When:** S1, S2, S3 = stage; AD = own address, after S3.
 
 ### Stack `stk-useast2-fndtrack-core-org` (us-east-2)
 
@@ -58,10 +58,11 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{processfailed,processerrors,ingest5xx,ingestcalls}-org` | Free AWS metrics only | S1 |
 | Monthly copy of the table | `AWS::Backup::BackupVault`, `BackupPlan`, `BackupSelection`, `AWS::IAM::Role` | `bkv-useast2-fndtrack-history-org`, `bkp-useast2-fndtrack-history-org`, `iamr-useast2-fndtrack-backup-org` | Kept one year | At most 335 days after the first real report |
 | Budget | `AWS::Budgets::Budget` | `bdg-useast2-fndtrack-monthly-org` | USD 5 by the tag `project-name`, 80 % and 100 % | S1 |
+| Certificate, domain and mapping of the reception API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-ingest-org` | TLS 1.2 minimum; the AWS address of the API is disabled | AD |
 
 ### Stack `stk-useast2-fndtrack-portal-org` (us-east-2)
 
-Template `templates/portal.yaml`, deployed. The rows of stage S3 and of the own address (AD) are planned and not in the template.
+Template `templates/portal.yaml`, deployed. The rows of stage S3 are in the template, pending deployment; those of the own address (AD) are planned.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
@@ -74,9 +75,9 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 and of the own 
 | SAML provider | `AWS::Cognito::UserPoolIdentityProvider` | `IdentityCenter` | Metadata address from a `NoEcho` parameter | S2 |
 | App client | `AWS::Cognito::UserPoolClient` | `cgnc-useast2-fndtrack-org` | Public, code with PKCE, scope `openid`, one provider, exact callback and logout addresses, access and ID tokens of 5 minutes, refresh token of 60 minutes with revocation | S2 |
 | Login domain | `AWS::Cognito::UserPoolDomain` | Prefix, set as a parameter | Hosted login, classic version | S2 |
-| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API, only `GET`; one route today, `GET /api/state` | S2 |
+| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API, only `GET`; the routes of the state, findings and report functions | S2 |
 | Portal authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-portal-org` | JWT of the user pool, on every route | S2 |
-| Portal integration, route and permission | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | The route invokes the state function; only this route may invoke it | S2 |
+| Portal integrations, routes and permissions | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | Each route invokes its function; each permission admits only one route | S2, S3 |
 | Portal stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 20; JSON access log | S2 |
 | Registry layer of the portal | `AWS::Serverless::LayerVersion` | `lyr-useast2-fndtrack-registry-portal-org` | The same `config/repositories.json` as the layer of the core stack | S2 |
 | State function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-state-org` | Python 3.14, arm64, 512 MB, 15 s; `GET /api/state` | S2 |
@@ -86,9 +87,9 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 and of the own 
 | Cut permission | `AWS::Lambda::Permission` | - | Only the topic of `us-east-1` invokes the cut function | S2 |
 | Cut role | `AWS::IAM::Role` | `iamr-useast2-fndtrack-cutoff-org` | Reads and updates only this distribution, publishes in the alerts topic; permissions boundary | S2 |
 | Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states of the history table | S2, S3 |
-| Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state` and of the portal access are retained | S2, S3 |
+| Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state`, `findings`, `report` and the portal access are retained | S2, S3 |
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{portal5xx,portalcalls}-org` | Use the topic of the core stack | S2 |
-| Regional certificate and API domains | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName` | `acm-useast2-fndtrack-org` | TLS 1.2 minimum; the AWS address of each API is disabled | AD |
+| Certificate, domain and mapping of the portal API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-portal-org` | TLS 1.2 minimum; the AWS address of the API is disabled | AD |
 
 ### Stack `stk-useast1-fndtrack-edge-org` (us-east-1)
 
@@ -98,11 +99,6 @@ Template `templates/edge.yaml`, deployed. It takes the ID of the distribution fr
 |---|---|---|---|---|
 | Site alarm | `AWS::CloudWatch::Alarm` | `alrm-useast1-fndtrack-siteabuse-org` | More than 1 GB or 50,000 requests in 60 minutes; two metrics; `TreatMissingData: notBreaching`; CloudFront publishes its metrics only in this Region | S2 |
 | Site topic, its policy and subscriptions | `AWS::SNS::Topic`, `TopicPolicy`, `Subscription` | `sns-useast1-fndtrack-siteabuse-org` | Email and cut function; only the site alarm publishes; TLS required | S2 |
-
-### Stack `stk-useast1-fndtrack-cert-org` (us-east-1)
-
-| Resource | Type | Planned name | Key settings | When |
-|---|---|---|---|---|
 | Site certificate | `AWS::CertificateManager::Certificate` | `acm-useast1-fndtrack-org` | CloudFront only accepts certificates of this Region | AD |
 
 ### Used, not created here

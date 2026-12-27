@@ -53,10 +53,6 @@ void main() {
       tester.getTopLeft(find.text('demo-web')).dy,
       lessThan(tester.getTopLeft(find.text('demo-api')).dy),
     );
-    // Stage 2: no menu and no row opens.
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(find.byType(NavigationRail), findsNothing);
-    expect(find.byType(InkWell), findsOneWidget, reason: 'account menu only');
   });
 
   testWidgets('a phone leaves out the severities without findings', (
@@ -64,7 +60,8 @@ void main() {
   ) async {
     await open(tester, Harness());
 
-    expect(find.text('Repositories'), findsOneWidget);
+    // The title and its tab in the menu.
+    expect(find.text('Repositories'), findsNWidgets(2));
     expect(find.text('1 Critical'), findsOneWidget);
     expect(find.text('0 Medium'), findsNothing);
   });
@@ -115,7 +112,14 @@ void main() {
         ];
       // An overflow fails the test by itself.
       await open(tester, h, size: size, textScale: 2);
-      await tester.scrollUntilVisible(find.textContaining('long-name'), 300);
+      await tester.scrollUntilVisible(
+        find.textContaining('long-name'),
+        300,
+        scrollable: find.descendant(
+          of: find.byType(KeyboardList),
+          matching: find.byType(Scrollable),
+        ),
+      );
 
       expect(tester.takeException(), isNull);
     });
@@ -220,7 +224,12 @@ void main() {
   testWidgets('the keyboard scrolls the list', (WidgetTester tester) async {
     await open(tester, Harness(), size: const Size(1000, 300));
     final ScrollPosition position = tester
-        .state<ScrollableState>(find.byType(Scrollable))
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(KeyboardList),
+            matching: find.byType(Scrollable),
+          ),
+        )
         .position;
     Future<double> press(LogicalKeyboardKey key) async {
       await tester.sendKeyEvent(key);

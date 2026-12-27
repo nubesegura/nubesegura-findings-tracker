@@ -2,6 +2,18 @@
 const String repositoriesPath = '/repositories';
 const String signedOutPath = '/signed-out';
 const String loginFailedPath = '/login-failed';
+const String findingsPath = '/findings';
+const String scansPath = '/scans';
+
+/// An identifier that says nothing about the finding.
+final RegExp findingIdPattern = RegExp(r'^[0-9a-f]{32}$');
+
+String findingPath(String id) => '$findingsPath/$id';
+
+/// True for the address of one finding, the only one kept across the login.
+bool isFindingPath(String path) =>
+    path.startsWith('$findingsPath/') &&
+    findingIdPattern.hasMatch(path.substring(findingsPath.length + 1));
 
 /// False when the percent encoding of an address is not text.
 bool isReadable(Uri uri) {

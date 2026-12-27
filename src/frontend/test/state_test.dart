@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:findings_tracker/api/api_client.dart';
+import 'package:findings_tracker/api/json.dart';
 import 'package:findings_tracker/api/load_controller.dart';
 import 'package:findings_tracker/api/state.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -146,5 +147,34 @@ void main() {
       await controller.refresh();
       expect(controller.state, isA<Failed<int>>(), reason: kind.name);
     }
+  });
+
+  test('a following page never brings back rows that were refreshed', () async {
+    final List<Completer<PageResult<String>>> requests =
+        <Completer<PageResult<String>>>[];
+    final PagedController<String> list = PagedController<String>(
+      page: (String? cursor) {
+        requests.add(Completer<PageResult<String>>());
+        return requests.last.future;
+      },
+      key: (String row) => row,
+    );
+    final Future<void> first = list.load();
+    requests[0].complete(
+      const PageResult<String>(<String>['old-1'], next: 'a'),
+    );
+    await first;
+
+    // The refresh is already in flight when the following page is asked.
+    final Future<void> refresh = list.refresh();
+    final Future<void> more = list.loadMore();
+    requests[1].complete(const PageResult<String>(<String>['fresh-1']));
+    await refresh;
+    requests[2].complete(const PageResult<String>(<String>['old-2']));
+    await more;
+
+    expect((list.state as Loaded<Paged<String>>).data.items, <String>[
+      'fresh-1',
+    ]);
   });
 }

@@ -1,0 +1,37 @@
+{
+  "repository_owner_id": 331796912,
+  "repositories": [
+    {
+      "repository_id": 1506518229,
+      "visibility": "public",
+      "name": "nubesegura-aws-cfn-hooks",
+      "workflows": {
+        "checkov": ".github/workflows/infra-scan.yml",
+        "pip-audit": ".github/workflows/findings-report.yml",
+        "gitleaks": ".github/workflows/findings-report.yml"
+      },
+      "epoch": 1
+    },
+    {
+      "repository_id": 1506518280,
+      "visibility": "public",
+      "name": "nubesegura-controls-portal",
+      "workflows": {
+        "checkov": ".github/workflows/infra-scan.yml",
+        "pip-audit": ".github/workflows/findings-report.yml",
+        "gitleaks": ".github/workflows/findings-report.yml"
+      },
+      "epoch": 1
+    },
+    {
+      "repository_id": 1482442696,
+      "visibility": "private",
+      "workflows": {
+        "checkov": ".github/workflows/infra-scan.yml",
+        "pip-audit": ".github/workflows/findings-report.yml",
+        "gitleaks": ".github/workflows/findings-report.yml"
+      },
+      "epoch": 1
+    }
+  ]
+}

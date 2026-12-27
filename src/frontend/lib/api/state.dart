@@ -2,6 +2,8 @@
 /// the order and the 30-day warning; an answer out of this shape is refused.
 library;
 
+import 'json.dart';
+
 enum RepositoryState {
   withFindings('with_findings'),
   scanFailed('scan_failed'),
@@ -84,10 +86,10 @@ class RepositoryStatus {
       return RepositoryStatus(
         id: id,
         name: name,
-        state: _one(RepositoryState.values, state, (v) => v.wire),
+        state: one(RepositoryState.values, state, (v) => v.wire),
         open: <Severity, int>{
           for (final Severity severity in Severity.values)
-            severity: _count(open[severity.wire]),
+            severity: count(open[severity.wire]),
         },
         tools: tools.map(ToolStatus.fromJson).toList(),
       );
@@ -121,7 +123,7 @@ class ToolStatus {
       'last_scan_at': final String? lastScanAt,
       'old_by_days': final int? oldByDays,
     }) {
-      final ToolState parsed = _one(ToolState.values, state, (v) => v.wire);
+      final ToolState parsed = one(ToolState.values, state, (v) => v.wire);
       final DateTime? at = lastScanAt == null
           ? null
           : DateTime.parse(lastScanAt);
@@ -131,7 +133,7 @@ class ToolStatus {
         throw const FormatException('invalid scan date');
       }
       return ToolStatus(
-        tool: _one(Tool.values, tool, (v) => v.wire),
+        tool: one(Tool.values, tool, (v) => v.wire),
         state: parsed,
         lastScanAt: at,
         oldByDays: oldByDays,
@@ -146,16 +148,4 @@ class ToolStatus {
 
   /// Days since the last scan, only when the server warns about them.
   final int? oldByDays;
-}
-
-T _one<T>(List<T> values, String wire, String Function(T) name) {
-  return values.firstWhere(
-    (T value) => name(value) == wire,
-    orElse: () => throw const FormatException('unknown value'),
-  );
-}
-
-int _count(Object? value) {
-  if (value is int && value >= 0) return value;
-  throw const FormatException('invalid count');
 }

@@ -1,11 +1,26 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../session/session.dart';
+import 'findings.dart';
+import 'json.dart';
+import 'scans.dart';
 import 'state.dart';
 
-enum ApiFailureKind { forbidden, tooManyRequests, unexpected }
+enum ApiFailureKind {
+  forbidden,
+  tooManyRequests,
+  notFound,
+
+  /// The original report of the scan was not stored.
+  notKept,
+
+  /// The original report was deleted by its age.
+  deleted,
+  unexpected,
+}
 
 class ApiFailure implements Exception {
   const ApiFailure(this.kind, {this.reference});
@@ -20,29 +35,88 @@ class ApiClient {
 
   static const Duration _timeout = Duration(seconds: 15);
 
+  /// A report can have several megabytes.
+  static const Duration _downloadTimeout = Duration(seconds: 60);
+
   final Session session;
   final http.Client client;
 
-  Future<RepositoriesState> repositories() =>
-      _get('/api/state', RepositoriesState.fromJson);
+  /// True once the server refused the access. It stays: no screen shows data
+  /// again until the site is loaded anew.
+  final ValueNotifier<bool> forbidden = ValueNotifier<bool>(false);
 
-  Future<T> _get<T>(String path, T Function(Object?) parse) async {
-    final Uri url = Uri.parse('${session.browser.location.origin}$path');
+  Future<RepositoriesState> repositories() =>
+      _json('/api/state', RepositoriesState.fromJson);
+
+  Future<PageResult<Finding>> findings(FindingsFilter filter, String? cursor) =>
+      _json(
+        '/api/findings',
+        findingsFromJson,
+        query: <String, String>{...filter.query, 'cursor': ?cursor},
+      );
+
+  Future<FindingDetail> finding(String id) =>
+      _json('/api/findings/${Uri.encodeComponent(id)}', FindingDetail.fromJson);
+
+  Future<PageResult<Scan>> scans(ScansFilter filter, String? cursor) => _json(
+    '/api/scans',
+    scansFromJson,
+    query: <String, String>{...filter.query, 'cursor': ?cursor},
+  );
+
+  /// The original report of a scan. It travels as gzip and the browser opens it.
+  Future<Uint8List> report(Scan scan) => _get(
+    '/api/scans/${scan.repositoryId}/${scan.tool.wire}/${scan.run}/report',
+    (http.Response response) => response.bodyBytes,
+    timeout: _downloadTimeout,
+  );
+
+  Future<T> _json<T>(
+    String path,
+    T Function(Object?) parse, {
+    Map<String, String> query = const <String, String>{},
+  }) => _get(
+    path,
+    (http.Response response) =>
+        parse(jsonDecode(utf8.decode(response.bodyBytes))),
+    query: query,
+  );
+
+  Future<T> _get<T>(
+    String path,
+    T Function(http.Response) read, {
+    Map<String, String> query = const <String, String>{},
+    Duration timeout = _timeout,
+  }) async {
+    final Uri base = Uri.parse('${session.browser.location.origin}$path');
+    // Encodes the `+` and `#` of a cursor.
+    final Uri url = query.isEmpty ? base : base.replace(queryParameters: query);
     try {
-      http.Response response = await _send(url, await session.idToken());
+      http.Response response = await _send(
+        url,
+        await session.idToken(),
+        timeout,
+      );
       if (response.statusCode == 401 && !session.justSignedIn) {
-        response = await _send(url, await session.renew());
+        response = await _send(url, await session.renew(), timeout);
       }
       // An answer that arrives after the session ended is not shown.
       if (session.phase != SessionPhase.signedIn) throw const SessionEnded();
       return switch (response.statusCode) {
-        200 => parse(jsonDecode(utf8.decode(response.bodyBytes))),
+        200 => read(response),
         401 => _rejected(),
-        403 => throw const ApiFailure(ApiFailureKind.forbidden),
+        403 => _refused(),
+        404 => throw ApiFailure(
+          _field(response, 'code') == 'not_kept'
+              ? ApiFailureKind.notKept
+              : ApiFailureKind.notFound,
+          reference: _field(response, 'reference'),
+        ),
+        410 => throw const ApiFailure(ApiFailureKind.deleted),
         429 => throw const ApiFailure(ApiFailureKind.tooManyRequests),
         _ => throw ApiFailure(
           ApiFailureKind.unexpected,
-          reference: _reference(response),
+          reference: _field(response, 'reference'),
         ),
       };
     } on ApiFailure {
@@ -60,10 +134,15 @@ class ApiClient {
     }
   }
 
-  Future<http.Response> _send(Uri url, String token) {
+  Future<http.Response> _send(Uri url, String token, Duration timeout) {
     return client
         .get(url, headers: <String, String>{'Authorization': 'Bearer $token'})
-        .timeout(_timeout);
+        .timeout(timeout);
+  }
+
+  Never _refused() {
+    forbidden.value = true;
+    throw const ApiFailure(ApiFailureKind.forbidden);
   }
 
   Never _rejected() {
@@ -71,12 +150,11 @@ class ApiClient {
     throw const SessionEnded();
   }
 
-  String? _reference(http.Response response) {
+  String? _field(http.Response response, String name) {
     try {
-      return switch (jsonDecode(response.body)) {
-        {'reference': final String reference} => reference,
-        _ => null,
-      };
+      final Object? body = jsonDecode(response.body);
+      final Object? value = body is Map<String, Object?> ? body[name] : null;
+      return value is String ? value : null;
     } on FormatException {
       return null;
     }

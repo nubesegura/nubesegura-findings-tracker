@@ -9,6 +9,15 @@ from cfnlint.decode import decode  # type: ignore[import-untyped]
 ROOT = Path(__file__).parents[1]
 PORTAL, _ = decode(str(ROOT / "templates" / "portal.yaml"))
 EDGE, _ = decode(str(ROOT / "templates" / "edge.yaml"))
+CORE, _ = decode(str(ROOT / "templates" / "core.yaml"))
+# Route -> function and the path of its invoke permission: `*` for a path parameter.
+ROUTES = {
+    "/api/state": ("State", "/api/state"),
+    "/api/findings": ("Findings", "/api/findings"),
+    "/api/findings/{id}": ("Findings", "/api/findings/*"),
+    "/api/scans": ("Findings", "/api/scans"),
+    "/api/scans/{repository_id}/{tool}/{order}/report": ("Report", "/api/scans/*/*/*/report"),
+}
 
 
 def properties(name: str, template: Any = PORTAL) -> dict[str, Any]:
@@ -21,10 +30,67 @@ def of_type(kind: str) -> list[dict[str, Any]]:
 
 def test_every_route_asks_for_a_token_of_the_pool() -> None:
     routes = of_type("AWS::ApiGatewayV2::Route")
-    assert [route["RouteKey"] for route in routes] == ["GET /api/state"]
+    assert sorted(route["RouteKey"] for route in routes) == sorted(f"GET {path}" for path in ROUTES)
     for route in routes:
         assert (route["AuthorizationType"], route["AuthorizerId"]) == ("JWT", {"Ref": "Authorizer"})
     assert properties("Authorizer")["JwtConfiguration"]["Audience"] == [{"Ref": "UserPoolClient"}]
+
+
+def test_each_route_invokes_its_function_and_only_from_that_route() -> None:
+    routes = {route["RouteKey"]: route["Target"] for route in of_type("AWS::ApiGatewayV2::Route")}
+    permissions = [
+        (p["FunctionName"]["Ref"], p["SourceArn"]["Fn::Sub"].split("${Api}/*/GET")[1])
+        for p in of_type("AWS::Lambda::Permission")
+        if p["Principal"] == "apigateway.amazonaws.com"
+    ]
+    assert sorted(permissions) == sorted((f"{function}Function", path) for function, path in ROUTES.values())
+    for path, (function, _) in ROUTES.items():
+        assert routes[f"GET {path}"] == {"Fn::Sub": f"integrations/${{{function}Integration}}"}
+        uri = properties(f"{function}Integration")["IntegrationUri"]
+        assert uri == {"Fn::GetAtt": [f"{function}Function", "Arn"]}
+
+
+def test_findings_reads_the_table_and_report_one_scan_and_its_file() -> None:
+    def statements(role: str) -> dict[str, Any]:
+        document = properties(role)["Policies"][0]["PolicyDocument"]
+        return {s["Sid"]: s for s in document["Statement"] if s["Sid"] != "OwnLogs"}
+
+    def resources(statement: dict[str, Any]) -> list[str]:
+        value = statement["Resource"]
+        return [each["Fn::Sub"][0] for each in (value if isinstance(value, list) else [value])]
+
+    table = "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org"
+    findings, report, state = statements("FindingsRole"), statements("ReportRole"), statements("StateRole")
+    identity = {"GroupLookup", "InstanceKey"}
+    assert set(findings) == identity | {"ReadHistory", "ReadItems"}
+    assert set(report) == identity | {"ReadScan", "ReadReports"}
+    assert all(findings[sid] == report[sid] == state[sid] for sid in identity)
+    assert (findings["ReadHistory"]["Action"], findings["ReadItems"]["Action"]) == (
+        "dynamodb:Query",
+        "dynamodb:GetItem",
+    )
+    assert resources(findings["ReadHistory"]) == [table, f"{table}/index/gsi1"]
+    assert resources(findings["ReadItems"]) == [table]
+    assert (report["ReadScan"]["Action"], resources(report["ReadScan"])) == ("dynamodb:GetItem", [table])
+    assert report["ReadScan"]["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["S#*"]},
+        "Null": {"dynamodb:LeadingKeys": "false"},
+    }
+    bucket = "arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org"
+    assert report["ReadReports"]["Action"] == "s3:GetObject"
+    assert resources(report["ReadReports"]) == [f"{bucket}/reports/*"]
+
+
+def test_the_data_policies_of_the_core_stack_admit_these_role_names() -> None:
+    table = json.dumps(CORE["Resources"]["HistoryTable"]["Properties"]["ResourcePolicy"])
+    bucket = json.dumps(CORE["Resources"]["ReportsBucketPolicy"]["Properties"])
+    for role, policies in (("FindingsRole", [table]), ("ReportRole", [table, bucket])):
+        name = properties(role)["RoleName"]["Fn::Sub"][0]
+        assert all(f"role/{name}" in policy for policy in policies)
+    assert "fndtrack-findings-org" not in bucket
+    environment = {name: properties(f"{name}Function")["Environment"]["Variables"] for name in ("Findings", "Report")}
+    assert "REPORTS_BUCKET" not in environment["Findings"]
+    assert "PRIVATE_REPOSITORY_NAMES" not in environment["Report"]
 
 
 def test_a_removed_user_is_out_within_the_hour() -> None:
