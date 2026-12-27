@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
@@ -35,6 +37,22 @@ class WebBrowser implements Browser {
   final web.BroadcastChannel _channel = web.BroadcastChannel(
     'findings-tracker.session',
   );
+
+  @override
+  void saveFile(String name, Uint8List bytes) {
+    final String url = web.URL.createObjectURL(
+      web.Blob(
+        <JSUint8Array>[bytes.toJS].toJS,
+        web.BlobPropertyBag(type: 'application/json'),
+      ),
+    );
+    web.HTMLAnchorElement()
+      ..href = url
+      ..download = name
+      ..click();
+    // Later, so that the browser has read it.
+    Timer(const Duration(minutes: 1), () => web.URL.revokeObjectURL(url));
+  }
 
   @override
   void announceSignOut() => _channel.postMessage('sign-out'.toJS);

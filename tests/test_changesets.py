@@ -157,6 +157,8 @@ def test_a_replacement_or_the_loss_of_data_stops_both_steps(tmp_path: Path) -> N
         [REMOVED_TABLE],
         [change("UserPool", "AWS::Cognito::UserPool", "Remove", "")],
         [change("StateLogGroup", LOGS, "Remove", "")],
+        [change("FindingsLogGroup", LOGS, "Remove", "")],
+        [change("ReportLogGroup", LOGS, "Remove", "")],
         [change("Reports", "AWS::S3::Bucket", replacement="Conditional")],
         [change("Policy", "AWS::S3::BucketPolicy", "Remove", "")],
         [change("Queue", "AWS::SQS::Queue", replacement="True")],

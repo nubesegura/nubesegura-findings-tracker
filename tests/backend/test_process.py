@@ -30,10 +30,11 @@ from services.process.app import App, ProcessingFailedError, build
 ROOT = Path(__file__).parents[2]
 NOW = datetime(2030, 1, 15, tzinfo=UTC)
 BUCKET, TABLE = "sample-bucket", "sample-history"
+# A list with a private and a second repository: the committed one has a single pilot until the own address.
 ENVIRON = {
     "REPORTS_BUCKET": BUCKET,
     "HISTORY_TABLE": TABLE,
-    "REGISTRY_FILE": str(ROOT / "config/repositories.json"),
+    "REGISTRY_FILE": str(ROOT / "tests/data/repositories.json"),
     "PRIVATE_REPOSITORY_NAMES": "{}",
 }
 REPOSITORY = "1482442696"  # listed
@@ -464,7 +465,7 @@ def test_a_failed_or_unreadable_report_is_a_failed_scan(cloud: Cloud, body: byte
 def test_an_empty_scan_counts_only_where_the_list_allows_it(
     cloud: Cloud, tmp_path: Path, repository: str, allowed: bool, outcome: str
 ) -> None:
-    listed = json.loads((ROOT / "config/repositories.json").read_bytes())
+    listed = json.loads((ROOT / "tests/data/repositories.json").read_bytes())
     for entry in listed["repositories"]:
         entry["allow_empty"] = ["checkov"] if allowed else []
     (tmp_path / "list.json").write_text(json.dumps(listed))

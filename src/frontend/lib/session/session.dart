@@ -54,6 +54,7 @@ class Session extends ChangeNotifier {
   static const Duration _freshLogin = Duration(seconds: 30);
   static const Duration _timeout = Duration(seconds: 15);
   static const String _signedOutKey = 'signed_out';
+  static const String _screenKey = 'screen';
 
   final AppConfig config;
   final Browser browser;
@@ -114,7 +115,10 @@ class Session extends ChangeNotifier {
         _failLogin();
         return;
       }
-      browser.replaceAddress(_screen(repositoriesPath));
+      final String screen = pending[_screenKey] ?? '';
+      browser.replaceAddress(
+        _screen(isFindingPath(screen) ? screen : repositoriesPath),
+      );
       await _exchange(code, verifier, nonce);
     } else if (pending.containsKey(_signedOutKey) &&
         (query.containsKey(signedOutQuery) ||
@@ -133,11 +137,14 @@ class Session extends ChangeNotifier {
     final String verifier = randomToken(_random);
     final String state = randomToken(_random);
     final String nonce = randomToken(_random);
+    // The address of a finding can be shared: it is opened after the login.
+    final String screen = browser.location.fragment;
     browser.writePending(
       jsonEncode(<String, String>{
         'state': state,
         'nonce': nonce,
         'verifier': verifier,
+        if (isFindingPath(screen)) _screenKey: screen,
       }),
     );
     _enter(SessionPhase.redirecting);

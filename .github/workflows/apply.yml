@@ -135,3 +135,7 @@ jobs:
           expect /config.json 200
           expect /flutter_bootstrap.js 200
           expect /api/state 401
+          expect /api/findings 401
+          expect /api/findings/00000000000000000000000000000000 401
+          expect /api/scans 401
+          expect /api/scans/1/checkov/0001-0000000001-0001/report 401

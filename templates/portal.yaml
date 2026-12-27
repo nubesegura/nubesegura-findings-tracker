@@ -2,8 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   Findings tracker, portal stack (us-east-2): private site behind CloudFront, sign-in through Cognito with IAM Identity
-  Center, portal API, the state function and the function that cuts the site. It uses the table, the alerts topic and
-  the list of repositories of the core stack by their names.
+  Center, portal API, the state, findings and report functions and the function that cuts the site. It uses the table,
+  the reports bucket, the alerts topic and the list of repositories of the core stack by their names.
 
 Parameters:
   LoginDomainPrefix:
@@ -336,6 +336,94 @@ Resources:
       SourceAccount: !Ref "AWS::AccountId"
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/state
 
+  FindingsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FindingsFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  FindingsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/findings
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  FindingsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/findings
+
+  FindingRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/findings/{id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  FindingPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/findings/*
+
+  ScansRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/scans
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  ScansPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/scans
+
+  ReportIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ReportFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  ReportRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/scans/{repository_id}/{tool}/{order}/report
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ReportIntegration}
+
+  ReportPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ReportFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/scans/*/*/*/report
+
   # Who was rejected by the gateway: kept when the stack is deleted.
   PortalAccessLogGroup:
     Type: AWS::Logs::LogGroup
@@ -491,6 +579,232 @@ Resources:
           HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           REGISTRY_FILE: /opt/repositories.json
           PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # ---------------------------------------------------------------- Findings and report functions
+  # Who read the findings: kept when the stack is deleted.
+  FindingsLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  FindingsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the function of the findings and the scans
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Every partition: the portal shows the findings, their events and the scans. Query of the table and of its
+              # index, and GetItem of the table. No write: the policy of the table denies it too.
+              - Sid: ReadHistory
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/gsi1", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: ReadItems
+                Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: GroupLookup
+                Effect: Allow
+                Action:
+                  - identitystore:GetUserId
+                  - identitystore:DescribeUser
+                  - identitystore:IsMemberInGroups
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:identitystore::${ManagementAccount}:identitystore/${IdentityStoreId}
+                    - ManagementAccount: !Select [4, !Split [":", !Ref InstanceKeyArn]]
+                  - !Sub arn:${AWS::Partition}:identitystore:::user/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::group/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::membership/*
+              - Sid: InstanceKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref InstanceKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub identitystore.${AWS::Region}.amazonaws.com
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt FindingsLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  FindingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Serves GET /api/findings, /api/findings/{id} and /api/scans
+      CodeUri: ../src/backend/
+      Handler: services.findings.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt FindingsRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref FindingsLogGroup
+      Environment:
+        Variables:
+          IDENTITY_STORE_ID: !Ref IdentityStoreId
+          SECOPS_GROUP_ID: !Ref SecOpsGroupId
+          CLIENT_ID: !Ref UserPoolClient
+          HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REGISTRY_FILE: /opt/repositories.json
+          PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # Who downloaded which report: kept when the stack is deleted.
+  ReportLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ReportRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the function that gives the original report of a scan
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # One item of a stream.
+              - Sid: ReadScan
+                Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["S#*"]
+                  "Null":
+                    dynamodb:LeadingKeys: "false"
+              # The original reports and nothing else of the bucket. No ListBucket.
+              - Sid: ReadReports
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/reports/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: GroupLookup
+                Effect: Allow
+                Action:
+                  - identitystore:GetUserId
+                  - identitystore:DescribeUser
+                  - identitystore:IsMemberInGroups
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:identitystore::${ManagementAccount}:identitystore/${IdentityStoreId}
+                    - ManagementAccount: !Select [4, !Split [":", !Ref InstanceKeyArn]]
+                  - !Sub arn:${AWS::Partition}:identitystore:::user/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::group/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::membership/*
+              - Sid: InstanceKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref InstanceKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub identitystore.${AWS::Region}.amazonaws.com
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ReportLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Serves GET /api/scans/{repository_id}/{tool}/{order}/report
+      CodeUri: ../src/backend/
+      Handler: services.report.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt ReportRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ReportLogGroup
+      Environment:
+        Variables:
+          IDENTITY_STORE_ID: !Ref IdentityStoreId
+          SECOPS_GROUP_ID: !Ref SecOpsGroupId
+          CLIENT_ID: !Ref UserPoolClient
+          HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REGISTRY_FILE: /opt/repositories.json
+          REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
       Tags:
         team-owner: nube-segura
         project-name: nubesegura-findings-tracker

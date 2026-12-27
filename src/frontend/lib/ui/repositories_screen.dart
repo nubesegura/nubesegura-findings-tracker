@@ -1,34 +1,28 @@
-import 'dart:async';
-
-import 'package:intl/intl.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../api/findings.dart';
 import '../api/load_controller.dart';
 import '../api/state.dart';
 import '../app/app_theme.dart';
+import '../app/portal.dart';
 import '../app/shell.dart';
 import '../l10n/app_localizations.dart';
-import '../session/session.dart';
+import '../session/return_address.dart';
+import 'failure_view.dart';
 import 'keyboard_list.dart';
+import 'marks.dart';
 import 'message_view.dart';
-import 'sample_strip.dart';
+import 'paged_list.dart';
+import 'recheck.dart';
 
-/// How often an open screen asks again, so that a removed access or an ended
-/// session do not leave data on it.
-const Duration stateRecheck = Duration(minutes: 5);
-
-/// The state of every registered repository. It only reads, and in stage 2 its
-/// rows do not open.
+/// The state of every registered repository. It only reads; a repository or
+/// one of its tools opens its findings.
 class RepositoriesScreen extends StatefulWidget {
-  const RepositoriesScreen({
-    super.key,
-    required this.session,
-    required this.api,
-  });
+  const RepositoriesScreen({super.key, required this.portal});
 
-  final Session session;
-  final ApiClient api;
+  final Portal portal;
 
   @override
   State<RepositoriesScreen> createState() => _RepositoriesScreenState();
@@ -36,24 +30,21 @@ class RepositoriesScreen extends StatefulWidget {
 
 class _RepositoriesScreenState extends State<RepositoriesScreen> {
   late final LoadController<RepositoriesState> _state = LoadController(
-    widget.api.repositories,
+    widget.portal.api.repositories,
   )..load();
-  late final Timer _timer;
-  late final AppLifecycleListener _lifecycle;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(stateRecheck, (_) => _state.refresh());
-    _lifecycle = AppLifecycleListener(onShow: _state.refresh);
-  }
 
   @override
   void dispose() {
-    _lifecycle.dispose();
-    _timer.cancel();
     _state.dispose();
     super.dispose();
+  }
+
+  void _open(int repository, Tool? tool) {
+    widget.portal.findingsFilter = FindingsFilter(
+      repository: repository,
+      tool: tool,
+    );
+    context.go(findingsPath);
   }
 
   @override
@@ -64,20 +55,14 @@ class _RepositoriesScreenState extends State<RepositoriesScreen> {
   Widget _build(BuildContext context, Widget? _) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final LoadState<RepositoriesState> state = _state.state;
-    final bool forbidden =
-        state is Failed<RepositoriesState> &&
-        state.failure.kind == ApiFailureKind.forbidden;
-    final String title = !forbidden && isCompact(context)
-        ? l10n.repositories
-        : l10n.appTitle;
 
-    return Title(
-      title: '${l10n.repositories} - ${l10n.appTitle}',
-      color: Theme.of(context).colorScheme.primary,
-      child: PortalShell(
-        session: widget.session,
-        title: title,
-        sample: widget.session.config.sampleData,
+    return PortalShell(
+      portal: widget.portal,
+      name: l10n.repositories,
+      title: isCompact(context) ? l10n.repositories : l10n.appTitle,
+      destination: PortalDestination.repositories,
+      child: Recheck(
+        onRecheck: _state.refresh,
         child: switch (state) {
           Loading<RepositoriesState>() => Center(
             child: CircularProgressIndicator(semanticsLabel: l10n.loading),
@@ -90,57 +75,25 @@ class _RepositoriesScreenState extends State<RepositoriesScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 if (throttled)
-                  Semantics(
-                    liveRegion: true,
-                    child: WarningLine(
-                      l10n.tooManyRequests,
-                      action: TextButton(
-                        onPressed: _state.refresh,
-                        child: Text(l10n.tryAgain),
-                      ),
-                    ),
-                  ),
-                Expanded(child: _List(data.repositories)),
+                  RetryLine(l10n.tooManyRequests, onRetry: _state.refresh),
+                Expanded(child: _List(data.repositories, _open)),
               ],
             ),
-          Failed<RepositoriesState>(:final ApiFailure failure) => _failure(
-            l10n,
+          Failed<RepositoriesState>(:final ApiFailure failure) => FailureView(
             failure,
+            onRetry: _state.load,
           ),
         },
       ),
     );
   }
-
-  Widget _failure(AppLocalizations l10n, ApiFailure failure) {
-    final String? reference = failure.reference;
-    final MessageAction retry = MessageAction(l10n.tryAgain, _state.load);
-    return switch (failure.kind) {
-      ApiFailureKind.forbidden => MessageView(
-        icon: Icons.lock_outline,
-        message: l10n.noAccessMessage,
-        secondary: MessageAction(l10n.signOut, widget.session.signOut),
-      ),
-      ApiFailureKind.tooManyRequests => MessageView(
-        icon: Icons.hourglass_empty,
-        message: l10n.tooManyRequests,
-        primary: retry,
-      ),
-      ApiFailureKind.unexpected => MessageView(
-        icon: Icons.error_outline,
-        message: reference == null
-            ? l10n.unexpectedError
-            : l10n.unexpectedErrorReference(reference),
-        primary: retry,
-      ),
-    };
-  }
 }
 
 class _List extends StatelessWidget {
-  const _List(this.repositories);
+  const _List(this.repositories, this.onOpen);
 
   final List<RepositoryStatus> repositories;
+  final void Function(int repository, Tool? tool) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -151,19 +104,15 @@ class _List extends StatelessWidget {
       );
     }
     final double side = isCompact(context) ? AppSpacing.md : AppSpacing.lg;
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
-        child: KeyboardList(
-          itemCount: repositories.length,
-          itemBuilder: (_, int index) => Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: side,
-              vertical: AppSpacing.sm,
-            ),
-            child: _Repository(repositories[index]),
+    return Contained(
+      child: KeyboardList(
+        itemCount: repositories.length,
+        itemBuilder: (_, int index) => Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: side,
+            vertical: AppSpacing.sm,
           ),
+          child: _Repository(repositories[index], onOpen),
         ),
       ),
     );
@@ -171,9 +120,10 @@ class _List extends StatelessWidget {
 }
 
 class _Repository extends StatelessWidget {
-  const _Repository(this.repository);
+  const _Repository(this.repository, this.onOpen);
 
   final RepositoryStatus repository;
+  final void Function(int repository, Tool? tool) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -190,22 +140,22 @@ class _Repository extends StatelessWidget {
       ),
     );
     final Widget state = switch (repository.state) {
-      RepositoryState.withFindings => _Mark(
+      RepositoryState.withFindings => Mark(
         Icons.report_problem,
         l10n.stateWithFindings,
         status.warning,
       ),
-      RepositoryState.scanFailed => _Mark(
+      RepositoryState.scanFailed => Mark(
         Icons.sync_problem,
         l10n.stateScanFailed,
         theme.colorScheme.error,
       ),
-      RepositoryState.notScanned => _Mark(
+      RepositoryState.notScanned => Mark(
         Icons.help_outline,
         l10n.stateNotScanned,
         theme.colorScheme.onSurfaceVariant,
       ),
-      RepositoryState.noFindings => _Mark(
+      RepositoryState.noFindings => Mark(
         Icons.check_circle,
         l10n.stateNoFindings,
         status.success,
@@ -225,7 +175,7 @@ class _Repository extends StatelessWidget {
 
     final bool findings = open.values.any((int n) => n > 0);
 
-    return Column(
+    final Widget summary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         if (compact) ...<Widget>[
@@ -250,17 +200,39 @@ class _Repository extends StatelessWidget {
           )
         else if (repository.state != RepositoryState.noFindings)
           Text(l10n.noOpenFindings),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        MergeSemantics(
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              onTap: () => onOpen(repository.id, null),
+              child: Row(
+                children: <Widget>[
+                  Expanded(child: summary),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height: AppSpacing.xs),
-        for (final ToolStatus tool in repository.tools) _ToolRow(tool),
+        for (final ToolStatus tool in repository.tools)
+          _ToolRow(tool, () => onOpen(repository.id, tool.tool)),
       ],
     );
   }
 }
 
 class _ToolRow extends StatelessWidget {
-  const _ToolRow(this.status);
+  const _ToolRow(this.status, this.onTap);
 
   final ToolStatus status;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -276,64 +248,45 @@ class _ToolRow extends StatelessWidget {
       child: Text(text),
     );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs / 2),
-      child: MergeSemantics(
-        child: Wrap(
-          spacing: AppSpacing.md,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            column(status.tool.label, 80),
-            column(
-              at == null ? l10n.never : DateFormat('d MMM y').format(at),
-              88,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            // Tall enough for a finger, also on a wide tablet.
+            constraints: const BoxConstraints(
+              minHeight: kMinInteractiveDimension,
             ),
-            if (status.state == ToolState.failed)
-              _Mark(
-                Icons.sync_problem,
-                l10n.stateScanFailed,
-                theme.colorScheme.error,
-              ),
-            if (status.state == ToolState.notScanned)
-              _Mark(
-                Icons.help_outline,
-                l10n.stateNotScanned,
-                theme.colorScheme.onSurfaceVariant,
-              ),
-            if (age != null)
-              _Mark(Icons.warning_amber, l10n.lastScanAge(age), warning),
-            if (status.state == ToolState.finished && age == null)
-              Text(l10n.toolFinished),
-          ],
+            width: double.infinity,
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: AppSpacing.md,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                column(status.tool.label, 80),
+                column(at == null ? l10n.never : formatDate(at), 88),
+                if (status.state == ToolState.failed)
+                  Mark(
+                    Icons.sync_problem,
+                    l10n.stateScanFailed,
+                    theme.colorScheme.error,
+                  ),
+                if (status.state == ToolState.notScanned)
+                  Mark(
+                    Icons.help_outline,
+                    l10n.stateNotScanned,
+                    theme.colorScheme.onSurfaceVariant,
+                  ),
+                if (age != null)
+                  Mark(Icons.warning_amber, l10n.lastScanAge(age), warning),
+                if (status.state == ToolState.finished && age == null)
+                  Text(l10n.toolFinished),
+              ],
+            ),
+          ),
         ),
       ),
-    );
-  }
-}
-
-/// A state: always an icon and its words, never a color alone.
-class _Mark extends StatelessWidget {
-  const _Mark(this.icon, this.text, this.color);
-
-  final IconData icon;
-  final String text;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Icon(
-          icon,
-          color: color,
-          size: MediaQuery.textScalerOf(context).scale(18),
-        ),
-        const SizedBox(width: AppSpacing.xs),
-        Flexible(
-          child: Text(text, style: TextStyle(color: color)),
-        ),
-      ],
     );
   }
 }

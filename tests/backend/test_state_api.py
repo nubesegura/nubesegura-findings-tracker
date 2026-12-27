@@ -28,7 +28,7 @@ ENVIRON = {
     "SECOPS_GROUP_ID": SECOPS,
     "CLIENT_ID": CLIENT,
     "HISTORY_TABLE": "sample-history",
-    "REGISTRY_FILE": str(ROOT / "config/repositories.json"),
+    "REGISTRY_FILE": str(ROOT / "tests/data/repositories.json"),
     "PRIVATE_REPOSITORY_NAMES": "{}",
 }
 CLAIMS = {

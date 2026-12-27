@@ -3,7 +3,9 @@
 Receives the reports of the security tools of each repository, keeps the history of their findings and shows it,
 behind sign-in, to the security operations group.
 
-**Status:** in construction. Nothing is deployed yet.
+**Status:** in construction, with sample data. The portal has the screens Repositories, Findings, with the detail of each
+finding, and Scans, with the download of the original report. `config/repositories.json` lists the first pilot and an
+expired test sender; the other pilots join later.
 
 ## Local demonstration
 

@@ -273,6 +273,324 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} No severity'**
   String noSeverityCount(int count);
+
+  /// No description provided for @findings.
+  ///
+  /// In en, this message translates to:
+  /// **'Findings'**
+  String get findings;
+
+  /// No description provided for @finding.
+  ///
+  /// In en, this message translates to:
+  /// **'Finding'**
+  String get finding;
+
+  /// No description provided for @scans.
+  ///
+  /// In en, this message translates to:
+  /// **'Scans'**
+  String get scans;
+
+  /// No description provided for @repository.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository'**
+  String get repository;
+
+  /// No description provided for @tool.
+  ///
+  /// In en, this message translates to:
+  /// **'Tool'**
+  String get tool;
+
+  /// No description provided for @severity.
+  ///
+  /// In en, this message translates to:
+  /// **'Severity'**
+  String get severity;
+
+  /// No description provided for @state.
+  ///
+  /// In en, this message translates to:
+  /// **'State'**
+  String get state;
+
+  /// No description provided for @ruleFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule / File'**
+  String get ruleFile;
+
+  /// No description provided for @rule.
+  ///
+  /// In en, this message translates to:
+  /// **'Rule'**
+  String get rule;
+
+  /// No description provided for @filterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get filterAll;
+
+  /// No description provided for @openAndReopened.
+  ///
+  /// In en, this message translates to:
+  /// **'Open and reopened'**
+  String get openAndReopened;
+
+  /// No description provided for @clearFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get clearFilters;
+
+  /// No description provided for @filters.
+  ///
+  /// In en, this message translates to:
+  /// **'Filters'**
+  String get filters;
+
+  /// No description provided for @filtersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Filters ({count})'**
+  String filtersCount(int count);
+
+  /// No description provided for @selectedFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}: {value}'**
+  String selectedFilter(String name, String value);
+
+  /// No description provided for @severityCritical.
+  ///
+  /// In en, this message translates to:
+  /// **'Critical'**
+  String get severityCritical;
+
+  /// No description provided for @severityHigh.
+  ///
+  /// In en, this message translates to:
+  /// **'High'**
+  String get severityHigh;
+
+  /// No description provided for @severityMedium.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium'**
+  String get severityMedium;
+
+  /// No description provided for @severityLow.
+  ///
+  /// In en, this message translates to:
+  /// **'Low'**
+  String get severityLow;
+
+  /// No description provided for @severityNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No severity'**
+  String get severityNone;
+
+  /// No description provided for @findingOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get findingOpen;
+
+  /// No description provided for @findingReopened.
+  ///
+  /// In en, this message translates to:
+  /// **'Reopened'**
+  String get findingReopened;
+
+  /// No description provided for @noLongerReported.
+  ///
+  /// In en, this message translates to:
+  /// **'No longer reported'**
+  String get noLongerReported;
+
+  /// No description provided for @overdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get overdue;
+
+  /// No description provided for @days.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 day} other{{count} days}}'**
+  String days(int count);
+
+  /// No description provided for @daysOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 day open} other{{count} days open}}'**
+  String daysOpen(int count);
+
+  /// No description provided for @findingsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 finding} other{{count} findings}}'**
+  String findingsCount(int count);
+
+  /// No description provided for @noOpenFindingsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No open findings. Change the State filter to see earlier ones.'**
+  String get noOpenFindingsHint;
+
+  /// No description provided for @scansMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Some scans are missing. See Repositories.'**
+  String get scansMissing;
+
+  /// No description provided for @noMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No findings match. Clear the filters.'**
+  String get noMatches;
+
+  /// No description provided for @noScanMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No scans match. Clear the filters.'**
+  String get noScanMatches;
+
+  /// No description provided for @noLongerReportedExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'The tool stopped reporting it. It may have been corrected, or excluded in the repository.'**
+  String get noLongerReportedExplanation;
+
+  /// No description provided for @findingNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This finding does not exist'**
+  String get findingNotFound;
+
+  /// No description provided for @goToFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to findings'**
+  String get goToFindings;
+
+  /// No description provided for @history.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get history;
+
+  /// No description provided for @eventOpened.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened'**
+  String get eventOpened;
+
+  /// No description provided for @lastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen'**
+  String get lastSeen;
+
+  /// No description provided for @package.
+  ///
+  /// In en, this message translates to:
+  /// **'Package'**
+  String get package;
+
+  /// No description provided for @file.
+  ///
+  /// In en, this message translates to:
+  /// **'File'**
+  String get file;
+
+  /// No description provided for @resource.
+  ///
+  /// In en, this message translates to:
+  /// **'Resource'**
+  String get resource;
+
+  /// No description provided for @fileLine.
+  ///
+  /// In en, this message translates to:
+  /// **'{file}, line {line}'**
+  String fileLine(String file, int line);
+
+  /// No description provided for @copy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get copy;
+
+  /// No description provided for @commitCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Commit copied'**
+  String get commitCopied;
+
+  /// No description provided for @commitNotCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy the commit'**
+  String get commitNotCopied;
+
+  /// No description provided for @commit.
+  ///
+  /// In en, this message translates to:
+  /// **'commit {sha}'**
+  String commit(String sha);
+
+  /// No description provided for @date.
+  ///
+  /// In en, this message translates to:
+  /// **'Date'**
+  String get date;
+
+  /// No description provided for @result.
+  ///
+  /// In en, this message translates to:
+  /// **'Result'**
+  String get result;
+
+  /// No description provided for @downloadReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Download report'**
+  String get downloadReport;
+
+  /// No description provided for @preparingReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing report…'**
+  String get preparingReport;
+
+  /// No description provided for @reportDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Report downloaded'**
+  String get reportDownloaded;
+
+  /// No description provided for @deletedAfterYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted after 1 year'**
+  String get deletedAfterYear;
+
+  /// No description provided for @noReportKept.
+  ///
+  /// In en, this message translates to:
+  /// **'No report kept'**
+  String get noReportKept;
+
+  /// No description provided for @noScans.
+  ///
+  /// In en, this message translates to:
+  /// **'No reports received yet'**
+  String get noScans;
 }
 
 class _AppLocalizationsDelegate

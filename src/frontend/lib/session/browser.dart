@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// What the session needs from the browser.
 abstract interface class Browser {
   /// The current address of the page.
@@ -16,6 +18,9 @@ abstract interface class Browser {
   void writePending(String value);
 
   void clearPending();
+
+  /// Offers `bytes` to the user as a file with that name.
+  void saveFile(String name, Uint8List bytes);
 
   /// Tells the other tabs of this site that the user signed out. The message
   /// carries no token and no name.

@@ -1,11 +1,11 @@
-# Runbook - Findings Tracker (stages 1 and 2)
+# Runbook - Findings Tracker (stages 1 to 3)
 
 Security account. Operator actions use the `CloudOps` role.
 
 | Stack | Region | Content |
 |---|---|---|
 | `stk-useast2-fndtrack-core-org` | us-east-2 | History, reports, reception, processing, alerts, budget |
-| `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state` and `cutoff` functions |
+| `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state`, `findings`, `report` and `cutoff` functions |
 | `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff` |
 
 The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
@@ -98,7 +98,7 @@ again).
 `plan` uploads the packages with `--force-upload`. `apply` uses the packages of the plan.
 
 `data_mode` of the site comes from `DataMode` in `parameters/org.json`: `sample` shows the notice of fake data. Set it
-to `real` in a pull request with the first real report.
+to `real` in a pull request, applied before the first registered repository sends real reports.
 
 `apply` refuses a plan when `main` has moved, when there is a newer `deploy` run, when that run did not succeed or when
 the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run.
@@ -153,7 +153,7 @@ The run stops, and nothing is executed, on:
 
 - any replacement, and a possible replacement caused by a change of the template itself;
 - a deletion, or a possible replacement, of the table, a bucket, a bucket policy or the user pool;
-- a deletion of an audit log group (reception, its access log, portal access log, `state`);
+- a deletion of an audit log group (reception, its access log, portal access log, `state`, `findings`, `report`);
 - a change set with no changes listed, or one that cannot be read.
 
 A possible replacement that only comes from a value of another resource (usual for the permissions of a function when
@@ -204,11 +204,12 @@ when a working stack is deleted. Their names are fixed, so one that is left behi
 3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
 
 **Portal stack deleted.** The user pool and the log groups `lg-useast2-fndtrack-portal-access-org` and
-`/aws/lambda/fnc-useast2-fndtrack-state-org` stay. Delete the edge stack first. Then either import those three resources
-(as above, with `templates/portal.yaml`), or delete them (the login domain before the pool) before the next creation.
+`/aws/lambda/fnc-useast2-fndtrack-{state,findings,report}-org` stay. Delete the edge stack first. Then either import
+those resources (as above, with `templates/portal.yaml`), or delete them (the login domain before the pool) before the next creation.
 A new pool or distribution means step 8 again.
 
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
+The revert keeps the log groups that the change created: `scripts/changesets.sh` stops a plan that removes them.
 
 ## The site was cut
 

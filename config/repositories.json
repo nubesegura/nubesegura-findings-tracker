@@ -13,25 +13,17 @@
       "epoch": 1
     },
     {
-      "repository_id": 1506518280,
+      "repository_id": 1509550041,
       "visibility": "public",
-      "name": "nubesegura-controls-portal",
+      "name": "nubesegura-findings-tracker",
       "workflows": {
-        "checkov": ".github/workflows/infra-scan.yml",
-        "pip-audit": ".github/workflows/findings-report.yml",
-        "gitleaks": ".github/workflows/findings-report.yml"
+        "checkov": ".github/workflows/reception-test.yml",
+        "pip-audit": ".github/workflows/reception-test.yml",
+        "gitleaks": ".github/workflows/reception-test.yml"
       },
-      "epoch": 1
-    },
-    {
-      "repository_id": 1482442696,
-      "visibility": "private",
-      "workflows": {
-        "checkov": ".github/workflows/infra-scan.yml",
-        "pip-audit": ".github/workflows/findings-report.yml",
-        "gitleaks": ".github/workflows/findings-report.yml"
-      },
-      "epoch": 1
+      "epoch": 1,
+      "test": true,
+      "test_until": "2026-12-26"
     }
   ]
 }
