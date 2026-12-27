@@ -116,6 +116,16 @@ class ScanRecord:
     tool_version: str | None
     outcome: Outcome
     reason: FailureReason | None
+    # Of a processed scan: the findings of the history that its report has, so two open ones that one row now joins
+    # count two. Of a late scan, which is compared with nothing: the findings of its report alone. `None` for a failed
+    # scan and for a record stored before the count was kept.
+    findings_count: int | None = None
+
+
+def late_record(scan: Scan, order: ScanOrder, at: datetime, commit: str) -> ScanRecord:
+    """What is kept of a scan that arrives after a newer one."""
+    count = None if scan.failure or scan.evidence is None else len(pair(scan.observations, ()))
+    return ScanRecord(order, at, commit, scan.tool_version, Outcome.LATE, scan.failure, count)
 
 
 @dataclass(frozen=True)
@@ -149,16 +159,15 @@ def plan_scan(
     if stream.last_order is not None and order <= stream.last_order:
         if order == stream.last_order:
             return Plan(Outcome.REPEATED, None, None, (), _totals(findings))
-        late = ScanRecord(order, at, commit, scan.tool_version, Outcome.LATE, scan.failure)
-        return Plan(Outcome.LATE, late, None, (), _totals(findings))
+        return Plan(Outcome.LATE, late_record(scan, order, at, commit), None, (), _totals(findings))
     if scan.failure is not None or scan.evidence is None:
         reason = scan.failure or FailureReason.TOOL_ERROR
         failed = ScanRecord(order, at, commit, scan.tool_version, Outcome.FAILED, reason)
         return Plan(Outcome.FAILED, failed, replace(stream, last_order=order), (), _totals(findings))
     step = _Step(order, at, commit, scan.tool_version, stream, vulnerability_severities)
-    changes = _changes(step, scan.observations, scan.evidence, findings, new_id)
+    changes, count = _changes(step, scan.observations, scan.evidence, findings, new_id)
     after = {finding.key: finding for finding in findings} | {change.finding.key: change.finding for change in changes}
-    record = ScanRecord(order, at, commit, scan.tool_version, Outcome.PROCESSED, None)
+    record = ScanRecord(order, at, commit, scan.tool_version, Outcome.PROCESSED, None, count)
     return Plan(Outcome.PROCESSED, record, StreamState(order, at), tuple(changes), _totals(after.values()))
 
 
@@ -192,11 +201,15 @@ def _changes(
     evidence: Evidence,
     findings: Sequence[Finding],
     new_id: Callable[[], str],
-) -> list[Change]:
+) -> tuple[list[Change], int]:
+    """The changes, and how many findings of the history the report has."""
     changes: list[Change] = []
+    count = 0
     present: set[int] = set()
     used = {finding.key for finding in findings}
     for match in pair(observations, [Stored(finding.identity, finding.is_open) for finding in findings]):
+        # Every open one of its stored findings stays; a new one, or one that reopens, is a single finding.
+        count += max(1, sum(findings[index].is_open for index in match.stored))
         if not match.stored:
             opened = _open(step, match.observation, used, new_id())
             used.add(opened.finding.key)
@@ -209,7 +222,7 @@ def _changes(
             change = _absent(step, finding, evidence.evaluates(finding.identity))
             if change:
                 changes.append(change)
-    return changes
+    return changes, count
 
 
 def _open(step: _Step, observation: Observation, used: set[FindingKey], finding_id: str) -> Change:

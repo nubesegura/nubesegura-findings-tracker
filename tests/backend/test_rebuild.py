@@ -23,6 +23,7 @@ from tests.backend.test_process import (
     gitleaks,
     items,
     put,
+    scan_counts,
 )
 
 from findings_tracker.adapters.history_table import DynamoHistory
@@ -119,12 +120,28 @@ def test_applying_the_reports_again_gives_the_same_findings_dates_and_events(
 
     assert contents(cloud, TARGET) == before
     assert contents(cloud, TABLE) == before
+    assert any('"findings_count": {"N": "4"}' in item for item in before)
     # The answers about the severities are copied, not asked again.
     assert database.asked == []
     shown = capsys.readouterr().out
     assert "applied 14, left 0," in shown
     for private in ("sample", "SC-AWS", "AWS::", "PYSEC", "Bucket", "high"):
         assert private not in shown
+
+
+def test_a_rebuild_counts_the_older_records_except_the_late_one(cloud: Cloud) -> None:
+    for number, size in ((2, 3), (3, 1), (1, 2)):  # the last one is late
+        live(cloud, number, checkov(range(size)))
+    assert scan_counts(cloud) == {1: 2, 2: 3, 3: 1}
+    for item in items(cloud):
+        if item["SK"]["S"].startswith("R#"):
+            key = {name: item[name] for name in ("PK", "SK")}
+            cloud.table.update_item(TableName=TABLE, Key=key, UpdateExpression="REMOVE findings_count")
+    create(cloud)
+
+    assert run(cloud) == 0
+
+    assert scan_counts(cloud, TARGET) == {1: None, 2: 3, 3: 1}
 
 
 @pytest.mark.parametrize("oldest", [2, 4, 6], ids=["most-kept", "few-kept", "none-kept"])

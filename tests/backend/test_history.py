@@ -183,6 +183,23 @@ def test_samples_go_through_every_transition(tool: str, gone: int) -> None:
     assert len(stream.events) == total + 2
 
 
+def test_the_count_of_a_scan_is_of_the_findings_of_the_history_that_it_has() -> None:
+    """One row that joins two open findings has both of them: each stays in the history."""
+    stream = Stream()
+    row = {"file": "requirements.txt", "name": "sample", "version": "1", "aliases": [], "fix_versions": []}
+    report = json.loads((SAMPLES / "pip-audit/appeared.json").read_bytes())
+    stream.scan(report | {"findings": [row | {"id": "PYSEC-0000-0001"}, row | {"id": "PYSEC-0000-0002"}]})
+
+    plan = stream.scan(report | {"findings": [row | {"id": "PYSEC-0000-0001", "aliases": ["PYSEC-0000-0002"]}]})
+
+    assert plan.scan is not None
+    assert (plan.scan.findings_count, stream.statuses()) == (2, ["open", "open"])
+    # Late, the same report is compared with nothing: its one row is one finding.
+    late = stream.scan(report | {"findings": [row | {"id": "PYSEC-0000-0001", "aliases": ["PYSEC-0000-0002"]}]}, run=1)
+    assert late.scan is not None
+    assert (late.outcome, late.scan.findings_count) == (Outcome.LATE, 1)
+
+
 @pytest.mark.parametrize(("run", "outcome"), [(5, Outcome.REPEATED), (4, Outcome.LATE)])
 def test_repeated_and_late_scans_change_no_finding(run: int, outcome: Outcome) -> None:
     stream = Stream()

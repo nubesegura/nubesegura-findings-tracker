@@ -202,6 +202,7 @@ def _scan_values(scan: ScanRecord) -> dict[str, Any]:
         "tool_version": scan.tool_version,
         "outcome": scan.outcome.value,
         "reason": scan.reason and scan.reason.value,
+        "findings_count": scan.findings_count,
     }
 
 
@@ -218,6 +219,8 @@ def _scan_item(stream: Stream, scan: ScanRecord) -> Item:
 
 
 def read_scan_record(values: dict[str, Any]) -> ScanRecord:
+    # Records stored before the count was kept do not have it.
+    count = values.get("findings_count")
     return ScanRecord(
         _order(values["order"]),
         datetime.fromisoformat(values["at"]),
@@ -225,6 +228,7 @@ def read_scan_record(values: dict[str, Any]) -> ScanRecord:
         values["tool_version"],
         Outcome(values["outcome"]),
         FailureReason(values["reason"]) if values["reason"] else None,
+        None if count is None else int(count),
     )
 
 

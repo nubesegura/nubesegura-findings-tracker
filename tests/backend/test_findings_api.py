@@ -226,6 +226,20 @@ def test_the_scans_newest_first_with_what_is_left_of_each_report(cloud: Cloud) -
     assert [s["run"] for s in only["scans"]] == [str(each.order) for each in SCANS]
 
 
+def test_a_scan_shows_its_count_and_an_older_item_none(cloud: Cloud) -> None:
+    stream = Stream(PUBLIC, Tool.CHECKOV)
+    counted = replace(scan(3, 1), findings_count=2), replace(scan(2, 2), findings_count=0), scan(1, 3)
+    cloud.seed(stream, scans=counted)
+    # Stored before the count existed: the item does not have the attribute.
+    cloud.client.update_item(
+        TableName=TABLE,
+        Key={"PK": {"S": f"S#{PUBLIC}#checkov"}, "SK": {"S": f"R#{counted[2].order}"}},
+        UpdateExpression="REMOVE findings_count",
+    )
+
+    assert [s["findings_count"] for s in get(cloud, "scans")[1]["scans"]] == [2, 0, None]
+
+
 def test_the_scans_come_in_pages(cloud: Cloud) -> None:
     cloud.seed(Stream(PUBLIC, Tool.CHECKOV), scans=tuple(scan(run, run) for run in range(1, 202)))
 

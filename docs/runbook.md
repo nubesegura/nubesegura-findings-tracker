@@ -293,7 +293,7 @@ recovery, deletion protection or tags: **add them before using it**.
 ## Rebuild the history from the reports
 
 For an error of rules found later there is a rebuild (`scripts/rebuild.py`), which applies the stored reports again into
-a new table. The creation, the policy and the permissions of that table are not defined yet, so **it must not be used on
+a new table. A rebuild also fills the finding count of older scans whose report still exists. The creation, the policy and the permissions of that table are not defined yet, so **it must not be used on
 AWS**. For a loss or a bad write use the recovery above.
 
 ## Cut the reception
