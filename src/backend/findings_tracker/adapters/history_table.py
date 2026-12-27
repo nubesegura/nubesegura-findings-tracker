@@ -135,7 +135,7 @@ def _document(finding: Finding) -> dict[str, Any]:
     }
 
 
-def _read_finding(tool: str, values: dict[str, Any]) -> Finding:
+def read_finding(tool: str, values: dict[str, Any]) -> Finding:
     attributes = values["attributes"]
     line = attributes["line"]
     return Finding(
@@ -188,6 +188,12 @@ def _event_item(stream: Stream, finding: Finding, event: Event) -> Item:
     )
 
 
+def read_event(finding_id: str, values: dict[str, Any]) -> Event:
+    _, order, type_ = values["SK"].split("#")
+    at = datetime.fromisoformat(values["at"])
+    return Event(finding_id, EventType(type_), _order(order), at, values["commit"], values["tool_version"])
+
+
 def _scan_values(scan: ScanRecord) -> dict[str, Any]:
     return {
         "order": str(scan.order),
@@ -211,7 +217,7 @@ def _scan_item(stream: Stream, scan: ScanRecord) -> Item:
     )
 
 
-def _read_scan_record(values: dict[str, Any]) -> ScanRecord:
+def read_scan_record(values: dict[str, Any]) -> ScanRecord:
     return ScanRecord(
         _order(values["order"]),
         datetime.fromisoformat(values["at"]),
@@ -235,7 +241,7 @@ def _read_record(values: dict[str, Any]) -> StreamRecord:
         )
         if pending
         else None,
-        last_scan=_read_scan_record(last_scan) if last_scan else None,
+        last_scan=read_scan_record(last_scan) if last_scan else None,
         open_by_severity={
             None if name == _NO_SEVERITY else Severity(name): int(count)
             for name, count in values["open_by_severity"].items()
@@ -312,6 +318,39 @@ class DynamoHistory:
             records[Stream(repository_key, Tool(tool))] = _read_record(values)
         return records
 
+    def indexed(self, partition: str, before: str | None = None) -> Iterator[dict[str, Any]]:
+        """One partition of `gsi1` in its order, or backwards from before the position `before`."""
+        condition, values = "G1PK = :pk", {":pk": partition}
+        if before is not None:
+            condition, values = f"{condition} AND G1SK < :before", values | {":before": before}
+        try:
+            pages = self._client.get_paginator("query").paginate(
+                TableName=self._table,
+                IndexName="gsi1",
+                KeyConditionExpression=condition,
+                ExpressionAttributeValues=_wire(values),
+                ScanIndexForward=partition != "SCAN",
+            )
+            for page in pages:
+                yield from map(_plain, page["Items"])
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
+
+    def item(self, partition: str, sort: str) -> dict[str, Any] | None:
+        try:
+            key = _wire({"PK": partition, "SK": sort})
+            found = self._client.get_item(TableName=self._table, Key=key, ConsistentRead=True)
+        except (ClientError, BotoCoreError) as error:
+            raise StoreUnavailableError from error
+        return _plain(found["Item"]) if "Item" in found else None
+
+    def finding_items(self, partition: str) -> Iterator[dict[str, Any]]:
+        """Every finding of a stream, the replaced ones included."""
+        return self._items(partition, "K#")
+
+    def event_items(self, finding_id: str) -> Iterator[dict[str, Any]]:
+        return self._items(f"F#{finding_id}", "E#")
+
     def _findings(self, stream: Stream) -> Iterator[StoredFinding]:
         pages = self._client.get_paginator("query").paginate(
             TableName=self._table,
@@ -326,9 +365,9 @@ class DynamoHistory:
                     continue
                 before = values.get("before")
                 yield StoredFinding(
-                    _read_finding(stream.tool, values),
+                    read_finding(stream.tool, values),
                     _order(values["written_by"]),
-                    _read_finding(stream.tool, before) if before else None,
+                    read_finding(stream.tool, before) if before else None,
                 )
 
     def write(self, stream: Stream, read: StreamRecord, update: Update) -> None:
@@ -364,21 +403,11 @@ class DynamoHistory:
         return self._put_new(_scan_item(stream, scan))
 
     def scans(self, stream: Stream) -> Sequence[ScanRecord]:
-        return [_read_scan_record(values) for values in self._items(_partition(stream), "R#")]
+        return [read_scan_record(values) for values in self._items(_partition(stream), "R#")]
 
     def events(self, finding_id: str) -> Sequence[Event]:
         """The history of one finding, in order."""
-        return [
-            Event(
-                finding_id,
-                EventType(values["SK"].split("#")[2]),
-                _order(values["SK"].split("#")[1]),
-                datetime.fromisoformat(values["at"]),
-                values["commit"],
-                values["tool_version"],
-            )
-            for values in self._items(f"F#{finding_id}", "E#")
-        ]
+        return [read_event(finding_id, values) for values in self.event_items(finding_id)]
 
     def _items(self, partition: str, prefix: str) -> Iterator[dict[str, Any]]:
         try:

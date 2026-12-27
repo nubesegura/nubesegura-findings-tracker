@@ -1,20 +1,39 @@
-"""The requests and answers of the portal (HTTP API, payload 2.0): identity, authorization and the access record.
+"""The requests and answers of the portal (HTTP API, payload 2.0): identity, authorization, parameters and the
+access record.
 
 The API has already verified the signature, the issuer, the audience and the expiry of the token; the function checks
 again what tells an ID token of this portal apart. An answer that refuses carries no data and says nothing about why.
 """
 
+import base64
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from findings_tracker.application.authorize import Authorizer, IdentityUnavailableError
+from findings_tracker.application.read_findings import (
+    Filters,
+    FindingDetail,
+    FindingPage,
+    ScanPage,
+    ShownFinding,
+    ShownScan,
+)
+from findings_tracker.application.read_report import (
+    InvalidParameterError,
+    NotFoundError,
+    ReportDeletedError,
+    ReportNotKeptError,
+)
 from findings_tracker.application.read_state import ListedRepository, State
 from findings_tracker.application.receive import StoreUnavailableError
-from findings_tracker.domain.report import Severity
+from findings_tracker.domain.history import Status
+from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, PipAuditIdentity
+from findings_tracker.domain.report import ScanOrder, Severity, Tool
 from findings_tracker.domain.repository_state import ToolStatus
 
 # Cognito names a federated user `<provider>_<name in the provider>`.
@@ -22,6 +41,25 @@ PROVIDER_PREFIX = "IdentityCenter_"
 # The only kind of token that carries the user name.
 REQUIRED_USE = "id"
 _CODES = {200: "ok", 401: "unauthorized", 403: "forbidden", 500: "error", 503: "unavailable"}
+# What the caller asked for cannot be given; only an authorized one gets this far.
+_REQUEST_ERRORS: Mapping[type[Exception], tuple[int, str]] = {
+    InvalidParameterError: (400, "bad_request"),
+    NotFoundError: (404, "not_found"),
+    ReportNotKeptError: (404, "not_kept"),
+    ReportDeletedError: (410, "deleted"),
+}
+_NO_SEVERITY = "no_severity"
+# A Lambda answer admits 6 MB: a page of the list closes before this, whatever the texts of its findings.
+MAX_LIST_BYTES = 5_000_000
+_STATES = {status.value: status for status in Status}
+_SEVERITIES = {severity.value: severity for severity in Severity}
+_TOOLS = {tool.value: tool for tool in Tool}
+_REPOSITORY_ID = r"[1-9][0-9]{0,12}"
+_FINDING_ID = r"[0-9a-f]{32}"
+_ORDER = r"([0-9]{4})-([0-9]{10})-([0-9]{4})"
+_TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,15}\+00:00"
+_FINDING_CURSOR = rf"[1-5]#{_TIME}#{_FINDING_ID}"
+_SCAN_CURSOR = rf"{_TIME}#T?{_REPOSITORY_ID}#[a-z-]{{1,20}}"
 
 Response = dict[str, Any]
 App = Callable[[object], Response]
@@ -75,20 +113,41 @@ def refusal(status: int, event: object) -> Response:
     return _response(status, body)
 
 
+@dataclass(frozen=True)
+class Download:
+    """A stored gzip, sent as it is."""
+
+    body: bytes
+    filename: str
+
+    def response(self) -> Response:
+        headers = {
+            "content-type": "application/json",
+            "content-encoding": "gzip",
+            "content-disposition": f'attachment; filename="{self.filename}"',
+            "cache-control": "no-store",
+        }
+        body = base64.b64encode(self.body).decode("ascii")
+        return {"statusCode": 200, "headers": headers, "body": body, "isBase64Encoded": True}
+
+
 def serve(
     event: object,
     *,
     route: str,
     client_id: str,
     authorizer: Authorizer,
-    produce: Callable[[], Mapping[str, object]],
+    produce: Callable[[], Mapping[str, object] | Download],
     log: logging.Logger,
+    about: Mapping[str, object] | None = None,
 ) -> Response:
-    """Authorize first; `produce` is the only path to the data."""
+    """Authorize first; `produce` is the only path to the data. `about` is added to the access record and `produce` may
+    fill it, only with values that it has checked."""
     fields: dict[str, object] = {"route": route, "reference": _map(event, "requestContext").get("requestId")}
     status = 200
     level = logging.INFO
-    body: Mapping[str, object] = {}
+    result = ""
+    body: Mapping[str, object] | Download = {}
     try:
         caller = _caller(event, client_id)
         if caller is None:
@@ -99,6 +158,8 @@ def serve(
                 status = 403
             else:
                 body = produce()
+    except tuple(_REQUEST_ERRORS) as error:
+        status, result = _REQUEST_ERRORS[type(error)]
     except (IdentityUnavailableError, StoreUnavailableError) as error:
         status, level = 503, logging.ERROR
         fields["reason"] = str(error) or type(error).__name__
@@ -106,8 +167,12 @@ def serve(
         # Only the type: the message of an unexpected error can quote the data.
         status, level = 500, logging.ERROR
         fields["error"] = type(error).__name__
-    log.log(level, "access", extra=fields | {"result": _CODES[status]})
-    return _response(200, body) if status == 200 else refusal(status, event)
+    log.log(level, "access", extra=fields | dict(about or {}) | {"result": result or _CODES[status]})
+    if result:
+        return _response(status, {"code": result})
+    if status != 200:
+        return refusal(status, event)
+    return body.response() if isinstance(body, Download) else _response(200, body)
 
 
 def _time(value: datetime | None) -> str | None:
@@ -138,3 +203,145 @@ def _repository(listed: ListedRepository) -> dict[str, object]:
 def state_body(state: State) -> Mapping[str, object]:
     """The answer of `GET /api/state`; the repositories are already in the order of the list."""
     return {"generated_at": _time(state.at), "repositories": [_repository(each) for each in state.repositories]}
+
+
+def _matched(value: object, pattern: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise InvalidParameterError
+    return value
+
+
+def _one_of[T](value: object, allowed: Mapping[str, T]) -> T:
+    if not isinstance(value, str) or value not in allowed:
+        raise InvalidParameterError
+    return allowed[value]
+
+
+def query_of(event: object, *allowed: str) -> Mapping[str, object]:
+    """The query parameters, all of them known to the route."""
+    query = _map(event, "queryStringParameters")
+    if not query.keys() <= set(allowed):
+        raise InvalidParameterError
+    return query
+
+
+def _selection(query: Mapping[str, object]) -> tuple[int | None, Tool | None]:
+    repository = int(_matched(query["repository"], _REPOSITORY_ID)) if "repository" in query else None
+    return repository, _one_of(query["tool"], _TOOLS) if "tool" in query else None
+
+
+def findings_query(event: object) -> tuple[Filters, str | None]:
+    query = query_of(event, "repository", "tool", "severity", "state", "cursor")
+    repository, tool = _selection(query)
+    severity = None
+    without = query.get("severity") == _NO_SEVERITY
+    if "severity" in query and not without:
+        severity = _one_of(query["severity"], _SEVERITIES)
+    status = _one_of(query["state"], _STATES) if "state" in query else None
+    cursor = _matched(query["cursor"], _FINDING_CURSOR) if "cursor" in query else None
+    return Filters(repository, tool, severity, without, status), cursor
+
+
+def scans_query(event: object) -> tuple[int | None, Tool | None, str | None]:
+    query = query_of(event, "repository", "tool", "cursor")
+    cursor = _matched(query["cursor"], _SCAN_CURSOR) if "cursor" in query else None
+    return *_selection(query), cursor
+
+
+def finding_path(event: object) -> str:
+    query_of(event)
+    return _matched(_map(event, "pathParameters").get("id"), _FINDING_ID)
+
+
+def report_path(event: object) -> tuple[int, Tool, ScanOrder]:
+    query_of(event)
+    path = _map(event, "pathParameters")
+    repository = int(_matched(path.get("repository_id"), _REPOSITORY_ID))
+    tool = _one_of(path.get("tool"), _TOOLS)
+    order = _matched(path.get("order"), _ORDER)
+    return repository, tool, ScanOrder(*map(int, order.split("-")))
+
+
+def _finding(shown: ShownFinding) -> dict[str, object]:
+    finding, identity = shown.finding, shown.finding.identity
+    attributes = finding.attributes
+    resource: str | None = None
+    package: str | None = None
+    match identity:
+        case CheckovIdentity():
+            rule, file, resource = identity.rule, identity.file, identity.resource
+        case PipAuditIdentity():
+            rule, file, package = min(identity.identifiers), identity.file, identity.package
+        case GitleaksIdentity():
+            rule, file = identity.rule, identity.file
+    return {
+        "finding_id": finding.finding_id,
+        "repository_id": shown.repository_id,
+        "repository": shown.repository,
+        "tool": shown.tool.value,
+        "rule": rule,
+        "rule_name": attributes.rule_name,
+        "severity": finding.severity and finding.severity.value,
+        "state": finding.status.value,
+        "file": file,
+        "line": attributes.line,
+        "resource": resource,
+        "package": package,
+        "versions": list(attributes.versions),
+        "fix_versions": list(attributes.fix_versions),
+        "check_status": attributes.check_status,
+        "days_open": shown.days_open,
+        "overdue": shown.overdue,
+        "opened_at": _time(finding.opened_at),
+        "open_since": _time(finding.open_since),
+        "solved_at": _time(finding.solved_at),
+    }
+
+
+def findings_body(page: FindingPage) -> Mapping[str, object]:
+    rows: list[dict[str, object]] = []
+    size, following = 0, page.next
+    for shown in page.findings:
+        row = _finding(shown)
+        # Written twice as JSON: the body, and then the body as a text of the answer of the function.
+        size += len(json.dumps(json.dumps(row)))
+        if rows and size > MAX_LIST_BYTES:
+            following = page.positions[len(rows) - 1]
+            break
+        rows.append(row)
+    return {"generated_at": _time(page.at), "total": page.total, "findings": rows, "next": following}
+
+
+def finding_body(detail: FindingDetail) -> Mapping[str, object]:
+    finding = detail.shown.finding
+    identity = finding.identity
+    return _finding(detail.shown) | {
+        "identifiers": sorted(identity.identifiers) if isinstance(identity, PipAuditIdentity) else [],
+        "opened_commit": finding.opened_commit,
+        "solved_commit": finding.solved_commit,
+        "last_seen": _time(detail.last_seen),
+        "history": [
+            {"type": e.type.value, "at": _time(e.at), "commit": e.commit, "tool_version": e.tool_version}
+            for e in detail.events
+        ],
+    }
+
+
+def _scan(shown: ShownScan) -> dict[str, object]:
+    scan = shown.scan
+    return {
+        "repository_id": shown.repository_id,
+        "repository": shown.repository,
+        "tool": shown.tool.value,
+        "run": str(scan.order),
+        "at": _time(scan.at),
+        "commit": scan.commit,
+        "tool_version": scan.tool_version,
+        "outcome": scan.outcome.value,
+        "reason": scan.reason and scan.reason.value,
+        "report": shown.report.value,
+    }
+
+
+def scans_body(page: ScanPage) -> Mapping[str, object]:
+    return {"scans": [_scan(each) for each in page.scans], "next": page.next}
