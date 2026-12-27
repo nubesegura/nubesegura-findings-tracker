@@ -142,8 +142,8 @@ def gitleaks(values: range) -> dict[str, Any]:
     return SAMPLES[Tool.GITLEAKS] | {"findings": rows, "exclusions": []}
 
 
-def items(cloud: Cloud) -> list[dict[str, Any]]:
-    return [item for page in cloud.table.get_paginator("scan").paginate(TableName=TABLE) for item in page["Items"]]
+def items(cloud: Cloud, table: str = TABLE) -> list[dict[str, Any]]:
+    return [item for page in cloud.table.get_paginator("scan").paginate(TableName=table) for item in page["Items"]]
 
 
 def history(cloud: Cloud) -> list[str]:
@@ -385,6 +385,54 @@ def test_late_and_repeated_reports_change_no_finding(cloud: Cloud) -> None:
     assert [(item["SK"]["S"], item["outcome"]["S"]) for item in added] == [("R#0001-0000000001-0001", "late")]
 
 
+def scan_counts(cloud: Cloud, table: str = TABLE) -> dict[int, int | None]:
+    """The stored finding count of each recorded scan, by run."""
+    records = [item for item in items(cloud, table) if item["SK"]["S"].startswith("R#")]
+    found = {item["SK"]["S"]: item["findings_count"] for item in records}
+    return {int(key.split("-")[1]): int(value["N"]) if "N" in value else None for key, value in found.items()}
+
+
+def test_each_scan_keeps_how_many_findings_its_report_has(cloud: Cloud) -> None:
+    newest = put(cloud, 2, checkov(range(3)))
+    app(cloud)(event(newest))
+    app(cloud)(event(newest))  # repeated: the record stays
+    app(cloud)(event(put(cloud, 3, checkov(range(0)))))
+    app(cloud)(event(put(cloud, 4, b"not a gzip")))
+    app(cloud)(event(put(cloud, 1, checkov(range(2)))))  # late
+
+    assert scan_counts(cloud) == {1: 2, 2: 3, 3: 0, 4: None}
+    assert state(cloud)["last_scan"]["M"]["findings_count"] == {"NULL": True}
+
+
+def test_a_resumed_scan_keeps_the_count_of_its_whole_report(cloud: Cloud, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(history_table, "MAX_CHANGE_ACTIONS", 4)
+    app(cloud)(event(put(cloud, 1, checkov(range(4)))))
+
+    def stop_at_the_second(call: int, send: Callable[[], Any]) -> Any:
+        if call == 2:
+            raise ClientError({"Error": {"Code": "InternalServerError"}}, "TransactWriteItems")
+        return send()
+
+    second = put(cloud, 2, checkov(range(2, 8)))
+    with pytest.raises(ProcessingFailedError):
+        app(cloud, Client(cloud.table, stop_at_the_second))(event(second))
+    assert scan_counts(cloud) == {1: 4}
+
+    app(cloud)(event(second))
+
+    assert scan_counts(cloud) == {1: 4, 2: 6}
+
+
+def test_two_rows_that_are_one_vulnerability_count_once(cloud: Cloud) -> None:
+    report = SAMPLES[Tool.PIP_AUDIT]
+    row = report["findings"][0]
+    again = row | {"id": row["aliases"][0], "aliases": [row["id"]]}
+
+    app(cloud)(event(put(cloud, 1, report | {"findings": [row, again]}, Tool.PIP_AUDIT)))
+
+    assert scan_counts(cloud) == {1: 1}
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
@@ -441,6 +489,7 @@ def test_a_finding_too_large_for_the_table_fails_the_scan_and_blocks_nothing(clo
     assert statuses(cloud) == opened
     found = state(cloud, Tool.PIP_AUDIT)
     assert found["last_scan"]["M"]["reason"] == {"S": "too_large"}
+    assert scan_counts(cloud) == {1: 2, 2: None}
     assert found["last_success_at"] == {"S": (NOW + timedelta(days=1)).isoformat()}
 
 

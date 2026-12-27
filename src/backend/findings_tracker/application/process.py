@@ -19,7 +19,16 @@ from typing import Protocol
 from findings_tracker.application.migrate import IdentityVersionError, Move, StoredFinding, plan_migration
 from findings_tracker.application.severity import Round, Severities
 from findings_tracker.domain import identity
-from findings_tracker.domain.history import Change, Finding, Outcome, Scan, ScanRecord, StreamState, plan_scan
+from findings_tracker.domain.history import (
+    Change,
+    Finding,
+    Outcome,
+    Scan,
+    ScanRecord,
+    StreamState,
+    late_record,
+    plan_scan,
+)
 from findings_tracker.domain.identity import PipAuditIdentity
 from findings_tracker.domain.registry import Registry
 from findings_tracker.domain.report import (
@@ -302,8 +311,7 @@ class Process:
 
     def _late(self, stream: Stream, order: ScanOrder, at: datetime, commit: str, stored: StoredReport) -> Result:
         scan = self._scan(stream, stored, self._allows_empty(stream))
-        record = ScanRecord(order, at, commit, scan.tool_version, Outcome.LATE, scan.failure)
-        recorded = self._history.record_late(stream, record)
+        recorded = self._history.record_late(stream, late_record(scan, order, at, commit))
         return Result(stream, order, Outcome.LATE if recorded else Outcome.REPEATED, scan.failure)
 
     def _apply(

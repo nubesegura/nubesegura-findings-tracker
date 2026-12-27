@@ -339,6 +339,7 @@ def _scan(shown: ShownScan) -> dict[str, object]:
         "tool_version": scan.tool_version,
         "outcome": scan.outcome.value,
         "reason": scan.reason and scan.reason.value,
+        "findings_count": scan.findings_count,
         "report": shown.report.value,
     }
 
