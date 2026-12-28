@@ -113,6 +113,13 @@ def bomb() -> bytes:
         (gzip.compress(sample()) + b"more", FailureReason.BAD_GZIP),
         (bytes(MAX_COMPRESSED_BYTES + 1), FailureReason.TOO_LARGE),
         (bomb(), FailureReason.TOO_LARGE),
+        (
+            gzip.compress(
+                b'{"schema_version":1,"tool":"gitleaks","tool_version":"1","result":"ok",'
+                b'"targets":{"commits":1,"files":1},"findings":[],"exclusions":[' + b"0," * 20_000 + b"0]}"
+            ),
+            FailureReason.TOO_LARGE,
+        ),
         (gzip.compress(b"{"), FailureReason.BAD_JSON),
         (gzip.compress(sample().replace(b'"rule_id"', b'"Secret"')), FailureReason.BAD_SCHEMA),
         (gzip.compress(sample().replace(b'"gitleaks"', b'"checkov"')), FailureReason.UNSUPPORTED_TOOL),

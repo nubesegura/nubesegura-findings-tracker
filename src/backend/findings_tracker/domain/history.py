@@ -14,6 +14,7 @@ from findings_tracker.domain.identity import (
     FindingKey,
     Identity,
     Match,
+    Numbers,
     Observation,
     PipAuditIdentity,
     Stored,
@@ -22,7 +23,7 @@ from findings_tracker.domain.identity import (
     pair,
     with_free_key,
 )
-from findings_tracker.domain.report import FailureReason, ScanOrder, Severity, Tool
+from findings_tracker.domain.report import FailureReason, ReportError, ScanOrder, Severity, Tool
 from findings_tracker.domain.severity import of_vulnerability
 
 
@@ -160,12 +161,19 @@ def plan_scan(
         if order == stream.last_order:
             return Plan(Outcome.REPEATED, None, None, (), _totals(findings))
         return Plan(Outcome.LATE, late_record(scan, order, at, commit), None, (), _totals(findings))
+
+    def failed(reason: FailureReason) -> Plan:
+        record = ScanRecord(order, at, commit, scan.tool_version, Outcome.FAILED, reason)
+        return Plan(Outcome.FAILED, record, replace(stream, last_order=order), (), _totals(findings))
+
     if scan.failure is not None or scan.evidence is None:
-        reason = scan.failure or FailureReason.TOOL_ERROR
-        failed = ScanRecord(order, at, commit, scan.tool_version, Outcome.FAILED, reason)
-        return Plan(Outcome.FAILED, failed, replace(stream, last_order=order), (), _totals(findings))
+        return failed(scan.failure or FailureReason.TOOL_ERROR)
     step = _Step(order, at, commit, scan.tool_version, stream, vulnerability_severities)
-    changes, count = _changes(step, scan.observations, scan.evidence, findings, new_id)
+    try:
+        changes, count = _changes(step, scan.observations, scan.evidence, findings, new_id)
+    except ReportError as error:
+        # Too much to compare with what is stored: like any failed scan, it changes no finding.
+        return failed(error.reason)
     after = {finding.key: finding for finding in findings} | {change.finding.key: change.finding for change in changes}
     record = ScanRecord(order, at, commit, scan.tool_version, Outcome.PROCESSED, None, count)
     return Plan(Outcome.PROCESSED, record, StreamState(order, at), tuple(changes), _totals(after.values()))
@@ -207,11 +215,12 @@ def _changes(
     count = 0
     present: set[int] = set()
     used = {finding.key for finding in findings}
+    lowest: Numbers = {}
     for match in pair(observations, [Stored(finding.identity, finding.is_open) for finding in findings]):
         # Every open one of its stored findings stays; a new one, or one that reopens, is a single finding.
         count += max(1, sum(findings[index].is_open for index in match.stored))
         if not match.stored:
-            opened = _open(step, match.observation, used, new_id())
+            opened = _open(step, match.observation, used, lowest, new_id())
             used.add(opened.finding.key)
             changes.append(opened)
             continue
@@ -225,8 +234,8 @@ def _changes(
     return changes, count
 
 
-def _open(step: _Step, observation: Observation, used: set[FindingKey], finding_id: str) -> Change:
-    identity = with_free_key(observation.identity, used.__contains__)
+def _open(step: _Step, observation: Observation, used: set[FindingKey], lowest: Numbers, finding_id: str) -> Change:
+    identity = with_free_key(observation.identity, used.__contains__, lowest)
     finding = Finding(
         finding_id=finding_id,
         key=key_of(identity),

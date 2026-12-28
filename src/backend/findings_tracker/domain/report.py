@@ -158,15 +158,21 @@ class Choice:
 @dataclass(frozen=True)
 class ListOf:
     item: Shape
+    # Every list of a report has one; a list of a file of this repository needs none.
+    maximum: int | None = None
 
     def check(self, value: object, path: str) -> None:
         if not isinstance(value, list):
             raise ShapeError(path)
+        # Before any element is read: the cap bounds the work that a report can ask for.
+        if self.maximum is not None and len(value) > self.maximum:
+            raise ReportError(FailureReason.TOO_LARGE, path)
         for element in value:
             self.item.check(element, f"{path}[]")
 
     def schema(self) -> dict[str, Any]:
-        return {"type": "array", "items": self.item.schema()}
+        limit = {} if self.maximum is None else {"maxItems": self.maximum}
+        return {"type": "array", **limit, "items": self.item.schema()}
 
     def paths(self, path: str) -> Iterator[str]:
         yield path
@@ -214,10 +220,25 @@ class Record:
 
 type Shape = Text | Number | Choice | ListOf | Record
 
+# The elements that each list of a report may have (the published schema shows them). The body has its own limit too.
+MAX_FINDINGS = 10_000
+# Tracked files of a repository.
+MAX_FILES = 50_000
+# Folders of Checkov and requirement files of pip-audit.
+MAX_TARGETS = 1_000
+MAX_RULES = 2_000
+MAX_EXCLUSIONS = 10_000
+# Aliases and fixed versions of one vulnerability.
+MAX_PER_VULNERABILITY = 100
+
+# A normalized distribution name (`identity.package_name`). Anything else can be a line of a requirements file.
+NOT_A_PACKAGE_NAME = r"[^a-z0-9-]|^-|-$|--"
+
 _PATH = Text(Kind.PATH, forbidden=_OUTSIDE_THE_REPOSITORY)
 _COMMIT = Text(Kind.COMMIT, max_length=40, min_length=40, forbidden=r"[^0-9a-f]")
 _ID = Text(max_length=256)
 _NAME = Text()
+_PACKAGE = Text(max_length=256, forbidden=NOT_A_PACKAGE_NAME)
 _LINE = Number()
 _SCC_RULE = Text(max_length=256, forbidden=rf"^(?!SC-)|{_CONTROL}")
 
@@ -236,8 +257,10 @@ SHAPES: Mapping[str, Record] = {
     "CheckovReport": _ok(
         Tool.CHECKOV,
         {
-            "targets": ListOf(Record({"path": _PATH, "files": ListOf(_PATH), "results": Number()})),
-            "rules_run": ListOf(_ID),
+            "targets": ListOf(
+                Record({"path": _PATH, "files": ListOf(_PATH, MAX_FILES), "results": Number()}), MAX_TARGETS
+            ),
+            "rules_run": ListOf(_ID, MAX_RULES),
             "findings": ListOf(
                 Record(
                     {
@@ -248,31 +271,35 @@ SHAPES: Mapping[str, Record] = {
                         "status": Choice(("FAILED", "REJECTED-SKIP", "EXCEPTED")),
                         "line": _LINE,
                     }
-                )
+                ),
+                MAX_FINDINGS,
             ),
-            "severities": ListOf(Record({"check_id": _SCC_RULE, "severity": Choice(tuple(s.value for s in Severity))})),
-            "not_evaluated": ListOf(Record({"check_id": _ID, "file_path": _PATH, "resource": _NAME})),
-            "not_scanned": ListOf(_PATH),
+            "severities": ListOf(
+                Record({"check_id": _SCC_RULE, "severity": Choice(tuple(s.value for s in Severity))}), MAX_RULES
+            ),
+            "not_evaluated": ListOf(Record({"check_id": _ID, "file_path": _PATH, "resource": _NAME}), MAX_FINDINGS),
+            "not_scanned": ListOf(_PATH, MAX_FILES),
         },
     ),
     "PipAuditReport": _ok(
         Tool.PIP_AUDIT,
         {
-            "targets": ListOf(Record({"path": _PATH, "packages": Number()})),
+            "targets": ListOf(Record({"path": _PATH, "packages": Number()}), MAX_TARGETS),
             "findings": ListOf(
                 Record(
                     {
                         "file": _PATH,
-                        "name": _ID,
+                        "name": _PACKAGE,
                         "version": _ID,
                         "id": _ID,
-                        "aliases": ListOf(_ID),
-                        "fix_versions": ListOf(_ID),
+                        "aliases": ListOf(_ID, MAX_PER_VULNERABILITY),
+                        "fix_versions": ListOf(_ID, MAX_PER_VULNERABILITY),
                     }
-                )
+                ),
+                MAX_FINDINGS,
             ),
-            "not_evaluated": ListOf(Record({"file": _PATH, "name": _ID})),
-            "not_scanned": ListOf(_PATH),
+            "not_evaluated": ListOf(Record({"file": _PATH, "name": _PACKAGE}), MAX_FINDINGS),
+            "not_scanned": ListOf(_PATH, MAX_FILES),
         },
     ),
     "GitleaksReport": _ok(
@@ -290,9 +317,12 @@ SHAPES: Mapping[str, Record] = {
                         "value": Number(minimum=1),
                         "scan": Choice(("history", "files")),
                     }
-                )
+                ),
+                MAX_FINDINGS,
             ),
-            "exclusions": ListOf(Record({"commit": _COMMIT, "file": _PATH, "rule_id": _ID, "line": _LINE})),
+            "exclusions": ListOf(
+                Record({"commit": _COMMIT, "file": _PATH, "rule_id": _ID, "line": _LINE}), MAX_EXCLUSIONS
+            ),
         },
     ),
     "FailedReport": Record(

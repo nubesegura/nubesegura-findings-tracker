@@ -38,6 +38,7 @@
         },
         "targets": {
           "type": "array",
+          "maxItems": 1000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -57,6 +58,7 @@
               },
               "files": {
                 "type": "array",
+                "maxItems": 50000,
                 "items": {
                   "type": "string",
                   "minLength": 1,
@@ -76,6 +78,7 @@
         },
         "rules_run": {
           "type": "array",
+          "maxItems": 2000,
           "items": {
             "type": "string",
             "minLength": 1,
@@ -87,6 +90,7 @@
         },
         "findings": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -148,6 +152,7 @@
         },
         "severities": {
           "type": "array",
+          "maxItems": 2000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -177,6 +182,7 @@
         },
         "not_evaluated": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -215,6 +221,7 @@
         },
         "not_scanned": {
           "type": "array",
+          "maxItems": 50000,
           "items": {
             "type": "string",
             "minLength": 1,
@@ -259,6 +266,7 @@
         },
         "targets": {
           "type": "array",
+          "maxItems": 1000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -285,6 +293,7 @@
         },
         "findings": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -310,7 +319,7 @@
                 "minLength": 1,
                 "maxLength": 256,
                 "not": {
-                  "pattern": "[\\x00-\\x1f\\x7f\\ud800-\\udfff]"
+                  "pattern": "[^a-z0-9-]|^-|-$|--"
                 }
               },
               "version": {
@@ -331,6 +340,7 @@
               },
               "aliases": {
                 "type": "array",
+                "maxItems": 100,
                 "items": {
                   "type": "string",
                   "minLength": 1,
@@ -342,6 +352,7 @@
               },
               "fix_versions": {
                 "type": "array",
+                "maxItems": 100,
                 "items": {
                   "type": "string",
                   "minLength": 1,
@@ -356,6 +367,7 @@
         },
         "not_evaluated": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -377,7 +389,7 @@
                 "minLength": 1,
                 "maxLength": 256,
                 "not": {
-                  "pattern": "[\\x00-\\x1f\\x7f\\ud800-\\udfff]"
+                  "pattern": "[^a-z0-9-]|^-|-$|--"
                 }
               }
             }
@@ -385,6 +397,7 @@
         },
         "not_scanned": {
           "type": "array",
+          "maxItems": 50000,
           "items": {
             "type": "string",
             "minLength": 1,
@@ -448,6 +461,7 @@
         },
         "findings": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -514,6 +528,7 @@
         },
         "exclusions": {
           "type": "array",
+          "maxItems": 10000,
           "items": {
             "type": "object",
             "additionalProperties": false,
