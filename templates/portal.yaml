@@ -38,12 +38,39 @@ Parameters:
     Description: JSON object that maps the numeric ID of each private repository to the name that the portal shows
     NoEcho: true
     AllowedPattern: "^[{].*[}]$"
+  SiteDomainName:
+    Type: String
+    Description: Own name of the site. Changing it replaces certificates and names, which the pipeline blocks.
+    AllowedPattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,}$"
+  SiteStage:
+    Type: String
+    Description: >-
+      Step of the move of the site to its own name. prepare: certificate and API name only. both: the AWS and the own
+      address work. own: only the own address. Never skip both, in either direction.
+    AllowedValues: [prepare, both, own]
+  SiteCertificateArn:
+    Type: String
+    Description: Certificate of the own name, output of the edge stack. Required outside prepare.
+    NoEcho: true
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[A-Za-z0-9-]+$"
 
 Rules:
   OnlyUsEast2:
     Assertions:
       - Assert: !Equals [!Ref "AWS::Region", us-east-2]
         AssertDescription: The portal stack goes where the core stack is
+  OwnAddressValues:
+    RuleCondition: !Not [!Equals [!Ref SiteStage, prepare]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref SiteCertificateArn, ""]]
+        AssertDescription: SiteCertificateArn is required outside the prepare stage.
+
+Conditions:
+  IsPrepare: !Equals [!Ref SiteStage, prepare]
+  IsOwn: !Equals [!Ref SiteStage, own]
+  # The rule already requires the certificate outside prepare; the distribution that names it needs one.
+  HasOwnCertificate: !And [!Not [!Condition IsPrepare], !Not [!Equals [!Ref SiteCertificateArn, ""]]]
 
 Resources:
   # ---------------------------------------------------------------- Site
@@ -150,8 +177,8 @@ Resources:
               Value: no-cache
               Override: false
 
-  # No web ACL (the cut function limits the cost), no custom error responses (they would replace the 403 of the API)
-  # and the address of AWS until the own address: decisions of the design. The function `cutoff` sets Enabled to false,
+  # No web ACL (the cut function limits the cost) and no custom error responses (they would replace the 403 of the
+  # API): decisions of the design. The function `cutoff` sets Enabled to false,
   # and an update of this resource sets it back: see the workflow `apply` and the runbook.
   Distribution:
     Type: AWS::CloudFront::Distribution
@@ -163,8 +190,13 @@ Resources:
         IPV6Enabled: true
         PriceClass: PriceClass_100
         DefaultRootObject: index.html
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
+        Aliases: !If [HasOwnCertificate, [!Ref SiteDomainName], !Ref "AWS::NoValue"]
+        ViewerCertificate: !If
+          - HasOwnCertificate
+          - AcmCertificateArn: !Ref SiteCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
         Restrictions:
           GeoRestriction:
             RestrictionType: blacklist
@@ -176,7 +208,10 @@ Resources:
             S3OriginConfig:
               OriginAccessIdentity: ""
           - Id: api
-            DomainName: !Sub ${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+            DomainName: !If
+              - IsPrepare
+              - !Sub ${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+              - !Ref ApiDomain
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               HTTPSPort: 443
@@ -263,11 +298,17 @@ Resources:
       AllowedOAuthScopes: [openid]
       SupportedIdentityProviders:
         - !Ref IdentityProvider
-      CallbackURLs:
-        - !Sub https://${Distribution.DomainName}/
+      CallbackURLs: !If
+        - IsOwn
+        - - !Sub https://${SiteDomainName}/
+        - - !Sub https://${Distribution.DomainName}/
+          - !Sub https://${SiteDomainName}/
       # The site sends exactly this address, to tell that the logout came back.
-      LogoutURLs:
-        - !Sub https://${Distribution.DomainName}/?signed-out
+      LogoutURLs: !If
+        - IsOwn
+        - - !Sub https://${SiteDomainName}/?signed-out
+        - - !Sub https://${Distribution.DomainName}/?signed-out
+          - !Sub https://${SiteDomainName}/?signed-out
       # Without a list, password (SRP) and custom flows are on.
       ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
       # A removed user loses the access in one hour at most (requirement 5.4): the refresh token lasts 60 minutes, the
@@ -285,12 +326,14 @@ Resources:
         RefreshToken: minutes
 
   # ---------------------------------------------------------------- Portal API
-  # Its AWS address is the origin of CloudFront until the own address. Every route asks for a token.
+  # Its AWS address is the origin of CloudFront in prepare and closes only in own. Every route asks for a token. The
+  # property is written in every stage: removing it would not open the address again.
   Api:
     Type: AWS::ApiGatewayV2::Api
     Properties:
       Name: !Sub ["apig-${R}-fndtrack-portal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
       ProtocolType: HTTP
+      DisableExecuteApiEndpoint: !If [IsOwn, true, false]
       Tags:
         team-owner: nube-segura
         project-name: nubesegura-findings-tracker
@@ -462,6 +505,99 @@ Resources:
         app-name: findings-tracker
         repo-name: nubesegura-findings-tracker
         env-type: org
+
+  # ---------------------------------------------------------------- Own name of the portal API
+  # The origin of CloudFront outside prepare.
+  ApiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Sub api.${SiteDomainName}
+      ValidationMethod: DNS
+      KeyAlgorithm: RSA_2048
+      Tags:
+        - Key: Name
+          Value: !Sub ["acm-${R}-fndtrack-portal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ApiDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub api.${SiteDomainName}
+      DomainNameConfigurations:
+        - CertificateArn: !Ref ApiCertificate
+          EndpointType: REGIONAL
+          IpAddressType: ipv4
+          SecurityPolicy: TLS_1_2
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # Without a mapping key: the paths do not change. The cut by hand sets a random key (runbook).
+  ApiDomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Properties:
+      ApiId: !Ref Api
+      DomainName: !Ref ApiDomain
+      Stage: !Ref ApiStage
+
+  ApiCertificateExpiry30Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-portal-cert-30-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The certificate of the portal API expires in 30 days or less. Check its validation record.
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref ApiCertificate
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: LessThanOrEqualToThreshold
+      # The metric stops after the expiry: the alarm has to stay on.
+      TreatMissingData: ignore
+      AlarmActions:
+        - !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ApiCertificateExpiry7Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-portal-cert-7-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The certificate of the portal API expires in 7 days or less. Check its validation record.
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref ApiCertificate
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 7
+      ComparisonOperator: LessThanOrEqualToThreshold
+      # The metric stops after the expiry: the alarm has to stay on.
+      TreatMissingData: ignore
+      AlarmActions:
+        - !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
 
   # ---------------------------------------------------------------- State function
   # A layer of this stack with the same config/ folder as the one of the core stack: a layer version has no fixed ARN
@@ -977,3 +1113,6 @@ Outputs:
     Value: !Ref Distribution
   DistributionDomainName:
     Value: !GetAtt Distribution.DomainName
+  ApiRegionalDomainName:
+    Description: Target of the DNS alias of the portal API name
+    Value: !GetAtt ApiDomain.RegionalDomainName

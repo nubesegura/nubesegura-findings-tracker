@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,17 @@ elif "describe-stacks" in args:
     stack = args[args.index("--stack-name") + 1]
     if stack.split("-")[-2] in os.environ.get("MISSING", "").split():
         sys.exit(f"An error occurred (ValidationError): Stack with id {stack} does not exist")
-    print("UPDATE_COMPLETE")
+    asked = next((key for key in ("Outputs", "Parameters") if f"Stacks[0].{key}" in args), "")
+    if not asked:
+        print("UPDATE_COMPLETE")
+    elif os.environ.get("FAIL") == asked:
+        sys.exit("An error occurred (AccessDenied): " + leaks)
+    else:
+        print(os.environ.get(asked.upper()) or "null")
+elif "create-change-set" in args:
+    stack = args[args.index("--stack-name") + 1].split("-")[-2]
+    values = open(args[args.index("--parameters") + 1].removeprefix("file://")).read()
+    open(os.path.join(os.environ["RUNNER_TEMP"], f"{stack}.parameters"), "w").write(values)
 elif "describe-change-set" in args:
     stack = args[args.index("--stack-name") + 1].split("-")[-2]
     status, reason = "CREATE_COMPLETE", leaks
@@ -86,6 +97,7 @@ def run(
     fail: str = "",
     gh: dict[str, Any] | None = None,
     extra: dict[str, str] | None = None,
+    root: Path = ROOT,
 ) -> tuple[int, str]:
     """The exit code and what a person could read."""
     for tool in ("aws", "sam", "gh"):
@@ -109,7 +121,7 @@ def run(
         }
         | (extra or {})
     )
-    script = ["bash", str(ROOT / "scripts/changesets.sh"), *arguments]
+    script = ["bash", str(root / "scripts/changesets.sh"), *arguments]
     result = subprocess.run(script, env=env, capture_output=True, text=True, timeout=60)  # noqa: S603
     summary = tmp / "summary"
     shown = result.stdout + result.stderr + (summary.read_text() if summary.exists() else "")
@@ -261,6 +273,66 @@ def test_the_gates_reject(tmp_path: Path) -> None:
     ]
     for other in others:
         assert check([good | other]) != 0, other
+
+
+def at_stage(tmp: Path, stage: str) -> Path:
+    """A copy of what `plan` reads, with that stage in the parameters."""
+    root = tmp / stage
+    root.mkdir(exist_ok=True)
+    for part in ("scripts", "parameters", "templates"):
+        shutil.copytree(ROOT / part, root / part, dirs_exist_ok=True)
+    shutil.copy(ROOT / "samconfig.toml", root)
+    values = json.loads((root / "parameters" / "org.json").read_text()) | {"SiteStage": stage}
+    (root / "parameters" / "org.json").write_text(json.dumps(values))
+    return root
+
+
+def deployed(stage: str) -> str:
+    return json.dumps([{"ParameterKey": "SiteStage", "ParameterValue": stage}])
+
+
+ARN = f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/11111111-2222-3333-4444-555555555555"
+CERTIFICATE = json.dumps([{"OutputKey": "SiteCertificateArn", "OutputValue": ARN}])
+
+
+def test_the_site_never_skips_a_stage(tmp_path: Path) -> None:
+    roots = {stage: at_stage(tmp_path, stage) for stage in ("prepare", "both", "own")}
+    allowed = {"": ["prepare"], "prepare": ["prepare", "both"], "both": ["prepare", "both", "own"]}
+    allowed["own"] = ["both", "own"]
+    for now, steps in allowed.items():
+        for stage, root in roots.items():
+            extra = {"PARAMETERS": deployed(now) if now else "", "OUTPUTS": CERTIFICATE}
+            code, shown = run(tmp_path, "plan", extra=extra, root=root)
+            assert (code == 0) == (stage in steps), (now, stage, shown)
+            assert_nothing_private(shown)
+    missing = {"MISSING": "portal", "OUTPUTS": CERTIFICATE}
+    assert run(tmp_path, "plan", extra=missing, root=roots["prepare"])[0] == 0
+    assert run(tmp_path, "plan", extra=missing, root=roots["both"])[0] != 0
+    code, shown = run(tmp_path, "plan", fail="Parameters", root=roots["prepare"])
+    assert code != 0 and "stage of the portal stack cannot be read" in shown, shown
+    assert_nothing_private(shown)
+
+
+def test_the_portal_gets_the_certificate_of_the_edge_stack_or_stops(tmp_path: Path) -> None:
+    prepare, both = at_stage(tmp_path, "prepare"), at_stage(tmp_path, "both")
+    ready = {"PARAMETERS": deployed("prepare")}
+
+    def passed() -> str:
+        rows = json.loads((tmp_path / "portal.parameters").read_text())
+        return str({r["ParameterKey"]: r["ParameterValue"] for r in rows}["SiteCertificateArn"])
+
+    # prepare passes it empty, before and after the edge stack has the certificate.
+    for outputs in ("", CERTIFICATE):
+        assert run(tmp_path, "plan", extra={"OUTPUTS": outputs}, root=prepare)[0] == 0 and passed() == ""
+    code, shown = run(tmp_path, "plan", extra=ready | {"OUTPUTS": CERTIFICATE}, root=both)
+    assert code == 0 and passed() == ARN and f"::add-mask::{ARN}" in shown, shown
+    assert_nothing_private(shown)
+    for fail, extra in (("", {}), ("", {"MISSING": "edge"}), ("Outputs", {"OUTPUTS": CERTIFICATE})):
+        code, shown = run(tmp_path, "plan", extra=ready | extra, fail=fail, root=both)
+        assert code != 0 and "certificate of the site" in shown, shown
+        assert_nothing_private(shown)
+    for name, kind in (("Distribution", "CloudFront::Distribution"), ("ApiDomain", "ApiGatewayV2::DomainName")):
+        assert run(tmp_path, "apply", PLAN, changes=[change(name, f"AWS::{kind}", "Remove", "")])[0] != 0, name
 
 
 def test_only_the_infra_jobs_of_main_reach_aws() -> None:

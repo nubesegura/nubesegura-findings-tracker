@@ -112,7 +112,8 @@ jobs:
           quiet aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$invalidation"
           echo "Site published"
 
-      # Without a token: the site answers with its security headers and the API refuses. The address is not printed.
+      # Without a token: the site answers with its security headers and the APIs refuse. The AWS address is not printed;
+      # the own names are public and are tried once their stage is past prepare, when DNS has their aliases.
       - name: Smoke test
         run: |
           set -euo pipefail
@@ -120,22 +121,32 @@ jobs:
           [[ -f $outputs ]] || exit 0
           domain="$(jq -er '.[] | select(.OutputKey == "DistributionDomainName") | .OutputValue' "$outputs")"
           echo "::add-mask::$domain"
-          expect() {
-            local status
+          name="$(jq -er .SiteDomainName parameters/org.json)"
+          site="$(jq -er .SiteStage parameters/org.json)"
+          expect() { # expect <label> <host> <path> <status>
+            local label=$1 host=$2 path=$3 want=$4 status
             status="$(curl --silent --retry 5 --retry-delay 10 --retry-all-errors --max-time 30 --output /dev/null \
-              --dump-header "$RUNNER_TEMP/headers" --write-out '%{http_code}' "https://$domain$1")"
-            echo "GET $1: $status"
-            [[ $status == "$2" ]] || { echo "::error::GET $1 answered $status, expected $2"; exit 1; }
+              --dump-header "$RUNNER_TEMP/headers" --write-out '%{http_code}' "https://$host$path")"
+            echo "$label $path: $status"
+            [[ $status == "$want" ]] || { echo "::error::$label $path answered $status, expected $want"; exit 1; }
           }
-          expect / 200
-          for header in strict-transport-security content-security-policy x-content-type-options x-frame-options \
-            referrer-policy; do
-            grep -qi "^$header:" "$RUNNER_TEMP/headers" || { echo "::error::The site answers without $header"; exit 1; }
-          done
-          expect /config.json 200
-          expect /flutter_bootstrap.js 200
-          expect /api/state 401
-          expect /api/findings 401
-          expect /api/findings/00000000000000000000000000000000 401
-          expect /api/scans 401
-          expect /api/scans/1/checkov/0001-0000000001-0001/report 401
+          check_site() { # check_site <label> <host>
+            local header
+            expect "$1" "$2" / 200
+            for header in strict-transport-security content-security-policy x-content-type-options x-frame-options \
+              referrer-policy; do
+              grep -qi "^$header:" "$RUNNER_TEMP/headers" || { echo "::error::The site answers without $header"; exit 1; }
+            done
+            expect "$1" "$2" /config.json 200
+            expect "$1" "$2" /flutter_bootstrap.js 200
+            expect "$1" "$2" /api/state 401
+            expect "$1" "$2" /api/findings 401
+            expect "$1" "$2" /api/findings/00000000000000000000000000000000 401
+            expect "$1" "$2" /api/scans 401
+            expect "$1" "$2" /api/scans/1/checkov/0001-0000000001-0001/report 401
+          }
+          check_site "AWS address" "$domain"
+          if [[ $site != prepare ]]; then
+            check_site "Own address" "$name"
+            expect "Portal API name" "api.$name" /api/state 401
+          fi

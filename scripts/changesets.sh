@@ -106,14 +106,17 @@ review() {
     [[ $id =~ ^[A-Za-z0-9]+$ && $type =~ ^[A-Za-z0-9:]+$ && $action =~ ^[A-Za-z]+$ &&
       $replacement =~ ^(True|False|Conditional|-)$ ]] || die "Unreadable change set"
     [[ ! $type =~ ^AWS::(DynamoDB::Table|S3::Bucket|S3::BucketPolicy|Cognito::UserPool)$ ]] || data=1
+    # The SAML application and DNS name these by identifier: they are never replaced or removed.
+    local named=$data
+    [[ ! $type =~ ^AWS::(CloudFront::Distribution|Cognito::UserPoolClient|ApiGatewayV2::Api|ApiGatewayV2::DomainName)$ ]] || named=1
     [[ $action != Remove ]] || flag="deleted"
     [[ $replacement != Conditional ]] || flag="may be replaced"
     if [[ -n $data && $action == Modify && $touched != - ]]; then
       flag="**CHECK: $touched**" && marked=$((marked + 1))
     fi
     if [[ $replacement == True ]] ||
-      [[ $replacement == Conditional && (-n $data || $dynamic != true) ]] ||
-      [[ $action == Remove && (-n $data || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report)LogGroup$) ]]; then
+      [[ $replacement == Conditional && (-n $named || $dynamic != true) ]] ||
+      [[ $action == Remove && (-n $named || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report)LogGroup$) ]]; then
       flag="**BLOCKED**" && blocked=$((blocked + 1))
     fi
     say "| $id | $type | $action | $replacement | $flag |"
@@ -161,7 +164,9 @@ parameters() {
         BreakGlassRoleName: $ENV.BREAK_GLASS_ROLE_NAME, PrivateRepositoryNames: $ENV.PRIVATE_REPOSITORY_NAMES,
         SamlMetadataUrl: $ENV.SAML_METADATA_URL, IdentityStoreId: $ENV.IDENTITY_STORE_ID,
         SecOpsGroupId: $ENV.SECOPS_GROUP_ID, InstanceKeyArn: $ENV.INSTANCE_KEY_ARN,
-        DistributionId: $ENV.DISTRIBUTION_ID} | with_entries(select((.value // "") != "")))) as $values
+        DistributionId: $ENV.DISTRIBUTION_ID} | with_entries(select((.value // "") != "")))
+      # Always passed, empty too: the stack never keeps an earlier one. A rule rejects empty outside prepare.
+      + {SiteCertificateArn: ($ENV.SITE_CERTIFICATE_ARN // "")}) as $values
     | [$declared[] as $key | {ParameterKey: $key, ParameterValue: ($values[$key] // error($key)
         | if type == "array" then join(",") else tostring end)}]' parameters/org.json
 }
@@ -208,9 +213,42 @@ portal_configured() {
   ((set == 0 || set == ${#PORTAL_SECRETS[@]})) || die "Set all of these secrets or none: ${PORTAL_SECRETS[*]}"
   if ((set > 0)); then echo true; else echo false; fi
 }
+# The stages of the site move one step at a time: prepare, both, own, and back. No portal stack, or one deployed without
+# SiteStage, is before prepare. A failed read stops.
+site_step() { # site_step <next stage>
+  local state answer="[]" deployed
+  state="$(stack_state)" || exit 1
+  if [[ $state != NONE && $state != REVIEW_IN_PROGRESS ]]; then
+    answer="$(cfn describe-stacks --query 'Stacks[0].Parameters' --output json 2>"$RUNNER_TEMP/aws.log")" ||
+      die "The stage of the portal stack cannot be read"
+  fi
+  deployed="$(jq -r '(. // [])[] | select(.ParameterKey == "SiteStage") | .ParameterValue' <<<"$answer" 2>/dev/null)" ||
+    die "The stage of the portal stack cannot be read"
+  case "${deployed:-none}:$1" in
+    none:prepare | prepare:prepare | prepare:both | both:prepare | both:both | both:own | own:both | own:own) ;;
+    *) die "SiteStage cannot skip a step: see 'Own address' in docs/runbook.md" ;;
+  esac
+}
+# The certificate of the site, output of the edge stack, for the portal stack. prepare uses none and gets an empty value,
+# so that the parameter never changes without a resource. After it, a failed read or no certificate stops.
+site_certificate() { # site_certificate <next stage>
+  local state outputs STACK=edge
+  export SITE_CERTIFICATE_ARN=""
+  [[ $1 != prepare ]] || return 0
+  state="$(stack_state)" || exit 1
+  if [[ $state != NONE && $state != REVIEW_IN_PROGRESS ]]; then
+    outputs="$(cfn describe-stacks --query 'Stacks[0].Outputs' --output json 2>"$RUNNER_TEMP/aws.log")" ||
+      die "The certificate of the site cannot be read"
+    SITE_CERTIFICATE_ARN="$(jq -r '(. // [])[] | select(.OutputKey == "SiteCertificateArn") | .OutputValue' \
+      <<<"$outputs" 2>/dev/null)" || die "The certificate of the site cannot be read"
+  fi
+  [[ -n $SITE_CERTIFICATE_ARN ]] || die "The edge stack gives no certificate of the site: SiteStage must be prepare"
+  echo "::add-mask::$SITE_CERTIFICATE_ARN"
+  echo "::add-mask::${SITE_CERTIFICATE_ARN##*/}"
+}
 # Creates the change sets, all named as the plan.
 plan() {
-  local id="plan-${GITHUB_SHA:?}-${GITHUB_RUN_NUMBER:?}-${GITHUB_RUN_ATTEMPT:?}" bucket portal state
+  local id="plan-${GITHUB_SHA:?}-${GITHUB_RUN_NUMBER:?}-${GITHUB_RUN_ATTEMPT:?}" bucket portal state stage
   require_plan_id "$id"
   portal="$(portal_configured)" || exit 1
   bucket="$(aws ssm get-parameter --name /addons/org/sam-artifacts/bucket-name --region "$REGION" \
@@ -224,6 +262,9 @@ plan() {
     [[ $state == NONE ]] || die "The portal stack exists and its secrets are missing: see docs/runbook.md"
     say "Portal and edge stacks: left out, the secrets of the portal are not set."
   else
+    stage="$(jq -er .SiteStage parameters/org.json)" || die "SiteStage is missing in parameters/org.json"
+    site_step "$stage"
+    site_certificate "$stage"
     create_packaged "$id" "$bucket"
     # The edge stack needs the distribution: it is planned once apply has created the portal stack.
     if [[ $state == NONE || $state == REVIEW_IN_PROGRESS ]]; then
