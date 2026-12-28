@@ -9,7 +9,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from findings_tracker.domain.identity import package_name
-from findings_tracker.domain.report import FailureReason, PipAuditFinding, PipAuditNotEvaluated, Tool
+from findings_tracker.domain.report import (
+    NOT_A_PACKAGE_NAME,
+    FailureReason,
+    PipAuditFinding,
+    PipAuditNotEvaluated,
+    Tool,
+)
 from sender.evidence import Run, ScanFailed, execute
 from sender.fields import pip_audit_finding, report
 
@@ -88,6 +94,9 @@ def scan(python: str, repository: Path, tracked: Sequence[str], *, run: Run = su
             # pip-audit leaves out without a word a package whose marker is not of this Python or system.
             seen = {_pair(package["name"], package["version"]) for package in audited}
             skipped = {package_name(package["name"]) for package in packages if "skip_reason" in package}
+            # For some requirements the tool gives the whole line as the name, and a line can hold a credential.
+            if any(re.search(NOT_A_PACKAGE_NAME, each) for each in skipped):
+                raise ScanFailed(FailureReason.FILE_NOT_AUDITED)
             skipped |= {package for package, version in {_pair(*found) for found in _PINNED.findall(text)} - seen}
             not_evaluated += [{"file": name, "name": package} for package in sorted(skipped)]
             targets.append({"path": name, "packages": len(audited)})

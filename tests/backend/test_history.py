@@ -7,9 +7,11 @@ from typing import Any
 
 import pytest
 
+from findings_tracker.adapters.tools import gitleaks as gitleaks_tool
 from findings_tracker.adapters.tools import read_scan
+from findings_tracker.domain import identity
 from findings_tracker.domain.history import EventType, Finding, Outcome, Plan, Status, StreamState, plan_scan
-from findings_tracker.domain.report import FailureReason, ScanOrder, Severity, Tool, parse_report
+from findings_tracker.domain.report import FailureReason, ReportError, ScanOrder, Severity, Tool, parse_report
 
 SAMPLES = Path(__file__).parents[2] / "samples"
 START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -102,7 +104,7 @@ def pip(*rows: tuple[str, list[str]], **changes: Any) -> dict[str, Any]:
         "findings": [
             {
                 "file": "requirements.txt",
-                "name": "Some_Package",
+                "name": "some-package",
                 "version": "1.0",
                 "id": identifier,
                 "aliases": aliases,
@@ -224,7 +226,7 @@ NO_EVIDENCE: list[tuple[Callable[..., dict[str, Any]], dict[str, Any], Tool | No
     (checkov, {"rules_run": ["SC-2"]}, None),
     (checkov, {"targets": [{"path": "u", "files": ["u/b.yaml"], "results": 5}], "not_scanned": ["t/a.yaml"]}, None),
     (checkov, {"targets": [{"path": "t", "files": ["t/a.yaml"], "results": 0}]}, Tool.CHECKOV),
-    (pip, {"not_evaluated": [{"file": "requirements.txt", "name": "some.package"}]}, None),
+    (pip, {"not_evaluated": [{"file": "requirements.txt", "name": "some-package"}]}, None),
     (pip, {"targets": [{"path": "requirements.txt", "packages": 0}]}, Tool.PIP_AUDIT),
     (pip, {"targets": [{"path": "x.lock", "packages": 2}], "not_scanned": ["requirements.txt"]}, None),
 ]
@@ -530,3 +532,47 @@ def test_a_plan_applied_in_part_is_completed_by_calculating_it_again() -> None:
     whole = plan().changes
     stream.findings |= {str(change.finding.key): change.finding for change in whole[::2]}
     assert [c.finding.key for c in plan().changes] == [c.finding.key for c in whole[1::2]]
+
+
+@pytest.mark.parametrize("limit", ["MAX_COMPARISONS", "MAX_SHARED_COMMITS"])
+def test_more_to_compare_than_a_limit_is_a_failed_scan_that_changes_nothing(
+    limit: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stream = Stream()
+    stream.scan(gitleaks(leak(1, "1" * 40)))
+    before = dict(stream.findings)
+    monkeypatch.setattr(identity, limit, 0)
+
+    plan = stream.scan(gitleaks(leak(1, "2" * 40, first="1" * 40)))
+
+    assert plan.scan and (plan.outcome, plan.scan.reason) == (Outcome.FAILED, FailureReason.TOO_LARGE)
+    assert stream.findings == before
+
+
+def test_many_leaks_of_one_file_whose_lines_were_rewritten_many_times_are_processed() -> None:
+    added = {value: f"{value:040x}" for value in range(1, 151)}
+    rewrites = [f"{n:040x}" for n in range(1001, 1047)]
+
+    def report(count: int) -> dict[str, Any]:
+        """Each value in the commit that added it and in each of the first `count` that rewrote its line."""
+        return gitleaks(
+            *(leak(v, commit, v, first=first) for v, first in added.items() for commit in [first, *rewrites[:count]])
+        )
+
+    stream = Stream()
+    stream.scan(report(45))
+
+    plan = stream.scan(report(46))
+
+    assert plan.outcome is Outcome.PROCESSED
+    assert stream.statuses() == ["open"] * 150
+    assert [change.event for change in plan.changes if change.event] == []
+
+
+def test_more_commits_of_leaks_than_the_limit_are_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gitleaks_tool, "MAX_LEAK_COMMITS", 1)
+
+    with pytest.raises(ReportError) as caught:
+        Stream().scan(gitleaks(leak(1, "1" * 40), leak(1, "2" * 40)))
+
+    assert caught.value.reason is FailureReason.TOO_LARGE

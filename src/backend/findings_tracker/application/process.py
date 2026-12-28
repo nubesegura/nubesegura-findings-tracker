@@ -305,9 +305,9 @@ class Process:
         """A report that cannot be read is a failed scan (criterion 1.4)."""
         try:
             report = parse_report(_open(stored.body), stream.tool)
+            return (read_scan or self._read_scan)(report, frozenset({stream.tool}) if allow_empty else frozenset())
         except ReportError as error:
             return Scan(stream.tool, None, error.reason)
-        return (read_scan or self._read_scan)(report, frozenset({stream.tool}) if allow_empty else frozenset())
 
     def _late(self, stream: Stream, order: ScanOrder, at: datetime, commit: str, stored: StoredReport) -> Result:
         scan = self._scan(stream, stored, self._allows_empty(stream))

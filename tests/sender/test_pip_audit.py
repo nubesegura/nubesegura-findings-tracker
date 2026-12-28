@@ -2,11 +2,12 @@
 
 import json
 import subprocess
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sender import pip_audit
+from sender import main, pip_audit, send
 from sender.evidence import ScanFailed
 
 from findings_tracker.domain.report import FailureReason, PipAuditReport, Tool, parse_report
@@ -104,6 +105,24 @@ def test_a_pinned_version_that_was_not_audited_is_not_evaluated(tmp_path: Path, 
     report = json.loads(pip_audit.scan("tool-python", tmp_path, ["requirements.txt"], run=audit))
     expected = "sample-package" if "0.9" in lines else "other-package"
     assert report["not_evaluated"] == [{"file": "requirements.txt", "name": expected}]
+
+
+def test_a_skipped_line_that_is_not_a_package_name_fails_the_scan_and_never_leaves(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = "https://dummy-credential@host.example/archive.tar.gz --hash=sha256:00"
+    (tmp_path / "requirements.txt").write_text(f"{line}\n")
+    answer = {"dependencies": [{"name": line.replace("_", "-"), "skip_reason": "URL requirement"}]}
+    monkeypatch.setattr(main, "tracked_files", lambda _: ["requirements.txt"])
+    monkeypatch.setattr(pip_audit, "scan", partial(pip_audit.scan, run=Audit(stdout=json.dumps(answer), code=0)))
+    sent: list[bytes] = []
+    monkeypatch.setattr(send, "send_report", lambda data, *_: sent.append(data))
+
+    main.main(["pip-audit", "--repository", str(tmp_path)], send.Runtime({}))
+
+    assert json.loads(sent[0])["reason"] == "file_not_audited"
+    assert b"dummy-credential" not in sent[0]
+    assert "dummy-credential" not in "".join(capsys.readouterr())
 
 
 @pytest.mark.parametrize("line", ["-r base.txt", "--requirement=base.txt", "  -rbase.txt"])

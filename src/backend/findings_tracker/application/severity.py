@@ -26,6 +26,8 @@ MAX_CANDIDATES_LISTED = 2000
 MAX_CANDIDATES_READ = 200
 # After this many failures in a row the database is not asked again by this report.
 MAX_FAILURES = 3
+# What joining the identifiers of a report with the stored ones may look at; past it, the rest are asked by their own.
+MAX_JOINED_IDENTIFIERS = 1_000_000
 
 _GHSA = "GHSA-"
 _PUBLIC_IDENTIFIER = re.compile(r"GHSA(-[0-9a-z]{4}){3}|(CVE|PYSEC|OSV|MAL)-[0-9]{4}-[0-9]{1,10}")
@@ -116,10 +118,24 @@ def _type_of(error: Exception) -> str:
 
 def _merged(observed: Sequence[frozenset[str]], stored: Sequence[tuple[frozenset[str], bool]]) -> list[frozenset[str]]:
     """The vulnerabilities that are or stay open, each with every identifier by which it is known."""
-    groups = [identifiers for identifiers, is_open in stored if is_open]
-    for identifiers in observed:
-        groups.append(identifiers.union(*(known for known, _ in stored if known & identifiers)))
-    return groups
+    groups = dict.fromkeys(identifiers for identifiers, is_open in stored if is_open)
+    # Equal ones once, and by identifier: many files of a repository can have the same vulnerability.
+    known = list(dict.fromkeys(identifiers for identifiers, _ in stored))
+    holding: dict[str, list[int]] = {}
+    for number, identifiers in enumerate(known):
+        for each in identifiers:
+            holding.setdefault(each, []).append(number)
+    room = MAX_JOINED_IDENTIFIERS
+    for identifiers in dict.fromkeys(observed):
+        found = [holding[each] for each in identifiers if each in holding]
+        room -= sum(map(len, found))
+        if room >= 0:
+            joined = {number for numbers in found for number in numbers}
+            room -= sum(len(known[number]) for number in joined)
+        if room >= 0:
+            identifiers = identifiers.union(*(known[number] for number in joined))
+        groups[identifiers] = None
+    return list(groups)
 
 
 class Severities:
@@ -192,10 +208,8 @@ class Round:
             for group in candidates[:MAX_CANDIDATES_READ]:
                 if self._pending >= MAX_PENDING or self._stopped():
                     return
-                identifiers = _public(group)
                 try:
-                    if identifiers and not any([self._read(each) for each in identifiers]):
-                        self._ask_pending_one(identifiers[0])
+                    self._ask_unrated(_public(group), self._ask_pending_one)
                 except Exception as error:
                     self._failed(error)
 
@@ -227,18 +241,27 @@ class Round:
         self.errors.add(_type_of(error))
 
     def _answer(self, identifiers: list[str], *, is_new: bool) -> None:
-        """Fill the answers of one vulnerability: ask when it has none, or again when one is old."""
-        answered = [each for each in identifiers if self._read(each)]
-        if not answered:
-            if identifiers and is_new:
-                self._ask(identifiers[0])
-            elif identifiers:
-                self._ask_pending_one(identifiers[0])
-            return
+        """Fill the answers of one vulnerability: ask while none has a severity, and again when one is old."""
+        self._ask_unrated(identifiers, self._ask if is_new else self._ask_pending_one)
         now = self._severities.clock()
-        for identifier in answered:
-            if now - self._kept[identifier].asked_at >= ANSWER_LIFETIME:
+        for identifier in identifiers:
+            answer = self._kept.get(identifier)
+            # What was just asked is not asked again: it is among the tried ones.
+            if answer and now - answer.asked_at >= ANSWER_LIFETIME:
                 self._ask_pending_one(identifier)
+
+    def _ask_unrated(self, identifiers: list[str], ask: Callable[[str], None]) -> None:
+        """While no answer of a vulnerability has a severity, ask its identifiers that have no answer: the database
+        can rate an alias of one that it does not rate."""
+        unanswered = [each for each in identifiers if not self._read(each)]
+        if any(answer.severity for each in identifiers if (answer := self._kept.get(each))):
+            return
+        for identifier in unanswered:
+            if self._stopped():
+                return
+            ask(identifier)
+            if (answer := self._kept.get(identifier)) and answer.severity:
+                return
 
     def _read(self, identifier: str) -> Answer | None:
         if identifier not in self._kept and not self._out_of_time():

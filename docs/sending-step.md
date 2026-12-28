@@ -132,6 +132,12 @@ both jobs use the same rules. The token is never given to the jobs of pull reque
   (`sender/tools.json`), and Checkov must be the version that the `requirements.txt` of the rules fixes.
 - Time: one scan and its sending have 20 minutes, set by the action, plus the installation of the tool.
   `timeout-minutes` of the job is the outer limit: a job that reaches it sends nothing.
+- Size: each list of a report has a maximum (`maxItems` of `schemas/report.schema.json`, for example 10,000 findings).
+  A report over it is a **failed scan** (`too_large`). So is a gitleaks report that the processing function cannot
+  handle in its memory and time: one whose leaks have more than 250,000 commits together (for example one value added to
+  more than 500 files, each in its own commit), or with about 700 values of one file that share commits and changed since the last
+  scan. Such a report fails again on every scan: exclude leaks of that value or file in `.gitleaksignore`, with one line
+  for each commit that adds the leak.
 
 ## Checkov
 
@@ -147,6 +153,8 @@ Exceptions of the central rules are not applied: an excepted result is sent as a
 Only the files that git tracks named `requirements*.txt` or `*requirements*.lock` are audited; a `.txt` with a `.lock`
 of the same name is skipped. A line `-r` or `--requirement` is not supported and fails the scan. Nothing is installed,
 so each file must list every package, direct and indirect, pinned and with hashes; otherwise the scan fails.
+A requirement that gives an address without a package name also fails the scan: the whole line, which can hold a
+credential, is never sent.
 
 Accepted exclusions are in `.github/pip-audit-ignore.txt`, one per line:
 

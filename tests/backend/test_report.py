@@ -1,6 +1,7 @@
 """The report contract: samples, what is refused, and the published schema."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, get_args
 
@@ -91,6 +92,50 @@ def test_a_failed_mark_is_a_report_of_the_same_contract() -> None:
 
     assert report.parse_report(mark, Tool.GITLEAKS)["result"] == "failed"
     assert Draft202012Validator(SCHEMA).is_valid(json.loads(mark))
+
+
+@pytest.mark.parametrize(
+    ("name", "valid"),
+    [("some-package", True), ("https://u@host/a.tar.gz --hash=sha256:0", False), ("Some.Package", False)],
+)
+def test_a_pip_audit_name_is_a_normalized_distribution_name(name: str, valid: bool) -> None:
+    row = sample(Tool.PIP_AUDIT)["findings"][0] | {"name": name}
+    for change, path in (
+        ({"findings": [row]}, "findings[].name"),
+        ({"not_evaluated": [{"file": "r.txt", "name": name}]}, "not_evaluated[].name"),
+    ):
+        data = sample(Tool.PIP_AUDIT) | change
+        if valid:
+            report.parse_report(json.dumps(data).encode(), Tool.PIP_AUDIT)
+        else:
+            assert refusal(data, Tool.PIP_AUDIT) == (FailureReason.BAD_SCHEMA, path)
+        assert Draft202012Validator(SCHEMA).is_valid(data) is valid
+
+
+def _lists(shape: report.Shape, path: str = "$") -> Iterator[tuple[str, report.ListOf]]:
+    if isinstance(shape, report.ListOf):
+        yield path, shape
+        yield from _lists(shape.item, f"{path}[]")
+    elif isinstance(shape, report.Record):
+        for name, nested in shape.fields.items():
+            yield from _lists(nested, name if path == "$" else f"{path}.{name}")
+
+
+@pytest.mark.parametrize(("path", "shape"), [each for record in report.SHAPES.values() for each in _lists(record)])
+def test_a_list_over_its_cap_is_too_large_before_its_elements_are_read(path: str, shape: report.ListOf) -> None:
+    assert shape.maximum is not None
+    with pytest.raises(ReportError) as caught:
+        shape.check([None] * (shape.maximum + 1), path)
+
+    assert (caught.value.reason, caught.value.path) == (FailureReason.TOO_LARGE, path)
+    assert shape.schema()["maxItems"] == shape.maximum
+
+
+def test_a_report_with_a_list_over_its_cap_is_too_large() -> None:
+    data = sample(Tool.GITLEAKS) | {"exclusions": [{}] * 20_001}
+
+    assert refusal(data, Tool.GITLEAKS) == (FailureReason.TOO_LARGE, "exclusions")
+    assert not Draft202012Validator(SCHEMA).is_valid(data)
 
 
 def test_every_text_is_listed_with_its_path_and_kind() -> None:

@@ -5,7 +5,9 @@ import pytest
 from findings_tracker.domain.identity import (
     Attributes,
     CheckovIdentity,
+    FindingKey,
     GitleaksIdentity,
+    Numbers,
     Observation,
     PipAuditIdentity,
     Stored,
@@ -13,6 +15,7 @@ from findings_tracker.domain.identity import (
     key_of,
     package_name,
     pair,
+    with_free_key,
 )
 
 
@@ -75,6 +78,19 @@ def test_the_stored_leak_that_looks_most_like_the_one_seen(
     [match] = pair(observed, [Stored(identity, is_open) for identity, is_open in stored])
 
     assert match.stored == (chosen,)
+
+
+def test_thousands_of_leaks_of_one_commit_are_paired_and_numbered_at_once() -> None:
+    count = 10_000
+    seen = [Observation(leak("1", line=line), None, Attributes()) for line in range(count)]
+    stored = [Stored(leak("1", number=n + 1, line=n), True) for n in range(count)]
+
+    assert [match.stored for match in pair(seen, stored)] == [(n,) for n in range(count)]
+    used: set[FindingKey] = set()
+    lowest: Numbers = {}
+    for _ in range(count):
+        used.add(key_of(with_free_key(leak("1"), used.__contains__, lowest)))
+    assert len(used) == count
 
 
 def test_the_commits_of_a_leak_accumulate() -> None:

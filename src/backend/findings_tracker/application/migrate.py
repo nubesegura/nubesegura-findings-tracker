@@ -14,6 +14,7 @@ from findings_tracker.domain.history import Finding, Outcome, Scan, ScanRecord
 from findings_tracker.domain.identity import (
     FindingKey,
     Identity,
+    Numbers,
     Observation,
     PipAuditIdentity,
     Stored,
@@ -120,13 +121,14 @@ def plan_migration(
 def _moves(seen: Sequence[tuple[StoredFinding, Identity]], used: set[FindingKey]) -> list[Move]:
     """A new key for each finding with its new identity. When two become the same one, the open and oldest one stays."""
     moves: list[Move] = []
+    lowest: Numbers = {}
 
     def rank(each: tuple[StoredFinding, Identity]) -> tuple[bool, datetime, str]:
         finding = each[0].finding
         return not finding.is_open, finding.opened_at, str(finding.key)
 
     for item, new_identity in sorted(seen, key=rank):
-        identity = with_free_key(accumulate(new_identity, item.finding.identity), used.__contains__)
+        identity = with_free_key(accumulate(new_identity, item.finding.identity), used.__contains__, lowest)
         key = key_of(identity)
         if key in used:
             # Only the public database joins vulnerabilities; any other collision is a wrong new identity.

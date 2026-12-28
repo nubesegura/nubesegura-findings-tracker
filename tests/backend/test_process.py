@@ -23,7 +23,9 @@ from moto import mock_aws
 from findings_tracker.adapters import history_table
 from findings_tracker.adapters.history_table import DynamoHistory, create_client
 from findings_tracker.adapters.report_store import S3ReportStore
+from findings_tracker.adapters.tools import gitleaks as gitleaks_tool
 from findings_tracker.application.process import MAX_ATTEMPTS
+from findings_tracker.domain import identity
 from findings_tracker.domain.report import FailureReason, Tool, failed_mark
 from services.process.app import App, ProcessingFailedError, build
 
@@ -455,6 +457,24 @@ def test_a_failed_or_unreadable_report_is_a_failed_scan(cloud: Cloud, body: byte
     last = state(cloud)["last_scan"]["M"]
     assert (last["outcome"], last["reason"]) == ({"S": "failed"}, {"S": reason})
     assert state(cloud)["last_success_at"] == {"S": (NOW + timedelta(days=1)).isoformat()}
+
+
+@pytest.mark.parametrize(
+    ("module", "limit"),
+    [(gitleaks_tool, "MAX_LEAK_COMMITS"), (identity, "MAX_COMPARISONS")],
+    ids=["reading", "pairing"],
+)
+def test_a_report_over_a_limit_of_the_processing_is_a_failed_scan(
+    cloud: Cloud, monkeypatch: pytest.MonkeyPatch, module: object, limit: str
+) -> None:
+    app(cloud)(event(put(cloud, 1, gitleaks(range(2)), Tool.GITLEAKS)))
+    monkeypatch.setattr(module, limit, 0)
+
+    app(cloud)(event(put(cloud, 2, gitleaks(range(2)), Tool.GITLEAKS)))
+
+    assert statuses(cloud) == {"open": 2}
+    last = state(cloud, Tool.GITLEAKS)["last_scan"]["M"]
+    assert (last["outcome"], last["reason"]) == ({"S": "failed"}, {"S": "too_large"})
 
 
 @pytest.mark.parametrize(
