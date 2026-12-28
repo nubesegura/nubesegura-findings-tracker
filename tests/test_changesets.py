@@ -152,7 +152,9 @@ def test_plan_and_apply_show_nothing_private_also_when_they_fail(tmp_path: Path)
         (["plan"], "package"),
         (["apply", PLAN], "execute-change-set"),
     ):
-        code, shown = run(tmp_path, *arguments, fail=fail)
+        # A plan past the first stage of the own address reads the deployed stage and the certificate.
+        extra = {"PARAMETERS": deployed("both"), "OUTPUTS": CERTIFICATE}
+        code, shown = run(tmp_path, *arguments, fail=fail, extra=extra)
 
         assert (code == 0) == (not fail), shown
         assert_nothing_private(shown)
@@ -331,7 +333,12 @@ def test_the_portal_gets_the_certificate_of_the_edge_stack_or_stops(tmp_path: Pa
         code, shown = run(tmp_path, "plan", extra=ready | extra, fail=fail, root=both)
         assert code != 0 and "certificate of the site" in shown, shown
         assert_nothing_private(shown)
-    for name, kind in (("Distribution", "CloudFront::Distribution"), ("ApiDomain", "ApiGatewayV2::DomainName")):
+    for name, kind in (
+        ("Distribution", "CloudFront::Distribution"),
+        ("ApiDomain", "ApiGatewayV2::DomainName"),
+        ("Api", "ApiGatewayV2::Api"),
+        ("UserPoolClient", "Cognito::UserPoolClient"),
+    ):
         assert run(tmp_path, "apply", PLAN, changes=[change(name, f"AWS::{kind}", "Remove", "")])[0] != 0, name
 
 
