@@ -4,5 +4,7 @@
   "BlockedCountries": ["CN", "RU", "KP", "BY", "IR", "SY"],
   "SiteDownloadThresholdBytes": 1073741824,
   "SiteRequestThreshold": 50000,
-  "DataMode": "real"
+  "DataMode": "real",
+  "SiteDomainName": "finding-tracker.nube-segura.com",
+  "SiteStage": "prepare"
 }

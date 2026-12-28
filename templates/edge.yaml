@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Findings tracker, edge stack (us-east-1, the only Region where CloudFront publishes its metrics): alarm of the
-  downloads of the site and its topic, which sends the email and calls the function that disables the site.
+  downloads of the site and its topic, which sends the email and calls the function that disables the site, and the
+  certificate of the own name of the site.
 
 Parameters:
   DistributionId:
@@ -21,6 +22,11 @@ Parameters:
     Description: Address that receives the alarm
     NoEcho: true
     AllowedPattern: "^[^@ ]+@[^@ ]+[.][^@ ]+$"
+
+  SiteDomainName:
+    Type: String
+    Description: Own name of the site. Changing it replaces certificates and names, which the pipeline blocks.
+    AllowedPattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,}$"
 
 Rules:
   OnlyUsEast1:
@@ -49,7 +55,7 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: AllowTheSiteAlarm
+          - Sid: AllowTheAlarmsOfThisStack
             Effect: Allow
             Principal:
               Service: cloudwatch.amazonaws.com
@@ -59,7 +65,10 @@ Resources:
               StringEquals:
                 aws:SourceAccount: !Ref "AWS::AccountId"
               ArnEquals:
-                aws:SourceArn: !Sub ["arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alrm-${R}-fndtrack-siteabuse-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                aws:SourceArn:
+                  - !Sub ["arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alrm-${R}-fndtrack-siteabuse-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alrm-${R}-fndtrack-site-cert-30-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                  - !Sub ["arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alrm-${R}-fndtrack-site-cert-7-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: "*"
@@ -134,3 +143,79 @@ Resources:
         - {Key: app-name, Value: findings-tracker}
         - {Key: repo-name, Value: nubesegura-findings-tracker}
         - {Key: env-type, Value: org}
+
+  # ---------------------------------------------------------------- Own name of the site
+  # CloudFront takes its certificates only from this Region. The validation record is published before this update.
+  SiteCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref SiteDomainName
+      ValidationMethod: DNS
+      KeyAlgorithm: RSA_2048
+      Tags:
+        - Key: Name
+          Value: !Sub ["acm-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # The topic also calls the cut function, which ignores every alarm but the one of the downloads.
+  SiteCertificateExpiry30Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-site-cert-30-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The certificate of the site expires in 30 days or less. Check its validation record.
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref SiteCertificate
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: LessThanOrEqualToThreshold
+      # The metric stops after the expiry: the alarm has to stay on.
+      TreatMissingData: ignore
+      AlarmActions:
+        - !Ref SiteAbuseTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SiteCertificateExpiry7Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-site-cert-7-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: The certificate of the site expires in 7 days or less. Check its validation record.
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref SiteCertificate
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 7
+      ComparisonOperator: LessThanOrEqualToThreshold
+      # The metric stops after the expiry: the alarm has to stay on.
+      TreatMissingData: ignore
+      AlarmActions:
+        - !Ref SiteAbuseTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+# The only ARN in an output: the plan reads it for the portal stack and masks it. No workflow prints it.
+Outputs:
+  SiteCertificateArn:
+    Description: Certificate of the own name, parameter of the portal stack
+    Value: !Ref SiteCertificate

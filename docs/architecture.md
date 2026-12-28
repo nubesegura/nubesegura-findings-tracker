@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are planned.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are in the templates, not deployed yet.
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -58,11 +58,10 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{processfailed,processerrors,ingest5xx,ingestcalls}-org` | Free AWS metrics only | S1 |
 | Monthly copy of the table | `AWS::Backup::BackupVault`, `BackupPlan`, `BackupSelection`, `AWS::IAM::Role` | `bkv-useast2-fndtrack-history-org`, `bkp-useast2-fndtrack-history-org`, `iamr-useast2-fndtrack-backup-org` | Kept one year | At most 335 days after the first real report |
 | Budget | `AWS::Budgets::Budget` | `bdg-useast2-fndtrack-monthly-org` | USD 5 by the tag `project-name`, 80 % and 100 % | S1 |
-| Certificate, domain and mapping of the reception API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-ingest-org` | TLS 1.2 minimum; the AWS address of the API is disabled | AD |
 
 ### Stack `stk-useast2-fndtrack-portal-org` (us-east-2)
 
-Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2026-12-28); those of the own address (AD) are planned.
+Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2026-12-28); those of the own address (AD) are in the templates, not deployed yet.
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
@@ -89,7 +88,7 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2
 | Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states of the history table | S2, S3 |
 | Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state`, `findings`, `report` and the portal access are retained | S2, S3 |
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{portal5xx,portalcalls}-org` | Use the topic of the core stack | S2 |
-| Certificate, domain and mapping of the portal API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-portal-org` | TLS 1.2 minimum; the AWS address of the API is disabled | AD |
+| Certificate, domain and mapping of the portal API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-portal-org` | TLS 1.2 minimum; `api.finding-tracker.nube-segura.com`; the AWS address closes in the site stage `own`; 2 expiry alarms (`alrm-useast2-fndtrack-portal-cert-{30,7}-org`) | AD |
 
 ### Stack `stk-useast1-fndtrack-edge-org` (us-east-1)
 
@@ -99,7 +98,7 @@ Template `templates/edge.yaml`, deployed. It takes the ID of the distribution fr
 |---|---|---|---|---|
 | Site alarm | `AWS::CloudWatch::Alarm` | `alrm-useast1-fndtrack-siteabuse-org` | More than 1 GB or 50,000 requests in 60 minutes; two metrics; `TreatMissingData: notBreaching`; CloudFront publishes its metrics only in this Region | S2 |
 | Site topic, its policy and subscriptions | `AWS::SNS::Topic`, `TopicPolicy`, `Subscription` | `sns-useast1-fndtrack-siteabuse-org` | Email and cut function; only the site alarm publishes; TLS required | S2 |
-| Site certificate | `AWS::CertificateManager::Certificate` | `acm-useast1-fndtrack-org` | CloudFront only accepts certificates of this Region | AD |
+| Site certificate | `AWS::CertificateManager::Certificate` | `acm-useast1-fndtrack-org` | `finding-tracker.nube-segura.com`; CloudFront only accepts certificates of this Region; 2 expiry alarms (`alrm-useast1-fndtrack-site-cert-{30,7}-org`) | AD |
 
 ### Used, not created here
 

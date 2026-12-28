@@ -104,8 +104,11 @@ def test_a_removed_user_is_out_within_the_hour() -> None:
 
 def test_only_a_user_of_identity_center_signs_in_and_only_to_the_site() -> None:
     client = properties("UserPoolClient")
-    assert client["CallbackURLs"] == [{"Fn::Sub": "https://${Distribution.DomainName}/"}]
-    assert client["LogoutURLs"] == [{"Fn::Sub": "https://${Distribution.DomainName}/?signed-out"}]
+    hosts = ["https://${Distribution.DomainName}", "https://${SiteDomainName}"]
+    for key, path in (("CallbackURLs", "/"), ("LogoutURLs", "/?signed-out")):
+        condition, own, both = client[key]["Fn::If"]
+        assert (condition, own) == ("IsOwn", [{"Fn::Sub": hosts[1] + path}])
+        assert both == [{"Fn::Sub": host + path} for host in hosts]
     assert (client["AllowedOAuthFlows"], client["AllowedOAuthScopes"]) == (["code"], ["openid"])
     assert client["SupportedIdentityProviders"] == [{"Ref": "IdentityProvider"}]
     pool = properties("UserPool")
@@ -157,10 +160,46 @@ def test_the_site_is_cut_by_one_alarm_that_can_fire_again() -> None:
 
 def test_no_bucket_or_arn_leaves_the_stack() -> None:
     outputs = PORTAL["Outputs"]
-    assert set(outputs) == {"UserPoolId", "ClientId", "LoginDomain", "DistributionId", "DistributionDomainName"}
+    assert set(outputs) == {
+        "UserPoolId",
+        "ClientId",
+        "LoginDomain",
+        "DistributionId",
+        "DistributionDomainName",
+        "ApiRegionalDomainName",
+    }
     assert not any(word in json.dumps(outputs) for word in ("Bucket", "Arn", "arn:", "AccountId"))
-    assert "Outputs" not in EDGE
+    assert list(EDGE["Outputs"]) == ["SiteCertificateArn"] and PORTAL["Parameters"]["SiteCertificateArn"]["NoEcho"]
     workflow = (ROOT / ".github" / "workflows" / "apply.yml").read_text()
     assert "'{login_domain: $domain, client_id: $client, data_mode: $mode}" in workflow
     private = {"SamlMetadataUrl", "IdentityStoreId", "SecOpsGroupId", "InstanceKeyArn", "PrivateRepositoryNames"}
     assert all(PORTAL["Parameters"][name]["NoEcho"] for name in private)
+
+
+def test_each_stage_of_the_own_address_gives_its_row() -> None:
+    def equals(stage: str) -> dict[str, Any]:
+        return {"Fn::Equals": [{"Ref": "SiteStage"}, stage]}
+
+    empty = {"Fn::Equals": [{"Ref": "SiteCertificateArn"}, ""]}
+    assert PORTAL["Conditions"] == {
+        "IsPrepare": equals("prepare"),
+        "IsOwn": equals("own"),
+        "HasOwnCertificate": {"Fn::And": [{"Fn::Not": [{"Condition": "IsPrepare"}]}, {"Fn::Not": [empty]}]},
+    }
+    config = properties("Distribution")["DistributionConfig"]
+    nothing = {"Ref": "AWS::NoValue"}
+    assert config["Aliases"] == {"Fn::If": ["HasOwnCertificate", [{"Ref": "SiteDomainName"}], nothing]}
+    own = {
+        "AcmCertificateArn": {"Ref": "SiteCertificateArn"},
+        "SslSupportMethod": "sni-only",
+        "MinimumProtocolVersion": "TLSv1.2_2021",
+    }
+    default = {"CloudFrontDefaultCertificate": True}
+    assert config["ViewerCertificate"] == {"Fn::If": ["HasOwnCertificate", own, default]}
+    execute_api = {"Fn::Sub": "${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"}
+    assert config["Origins"][1]["DomainName"] == {"Fn::If": ["IsPrepare", execute_api, {"Ref": "ApiDomain"}]}
+    # Written in every stage, and closed only in own.
+    assert properties("Api")["DisableExecuteApiEndpoint"] == {"Fn::If": ["IsOwn", True, False]}
+    rule = PORTAL["Rules"]["OwnAddressValues"]
+    assert rule["RuleCondition"] == {"Fn::Not": [equals("prepare")]}
+    assert [check["Assert"] for check in rule["Assertions"]] == [{"Fn::Not": [empty]}]

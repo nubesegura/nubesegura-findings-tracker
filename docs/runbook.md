@@ -6,7 +6,7 @@ Security account. Operator actions use the `CloudOps` role.
 |---|---|---|
 | `stk-useast2-fndtrack-core-org` | us-east-2 | History, reports, reception, processing, alerts, budget |
 | `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state`, `findings`, `report` and `cutoff` functions |
-| `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff` |
+| `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff`; certificate of the site |
 
 The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
 repository names into an issue, a pull request or a log.
@@ -144,8 +144,9 @@ In this order. Steps 2, 4 and 8 are the owner's, by hand:
 6. Run `deploy` again. It now plans the edge stack. Run `apply`.
 7. Confirm the email of `sns-useast1-fndtrack-siteabuse-org` (us-east-1). Both subscriptions of that topic, the email
    and the function, must show **Confirmed**.
-8. In the application: audience `urn:amazon:cognito:sp:<UserPoolId>` and start URL `https://<DistributionDomainName>/`,
-   both from the outputs of the portal stack (CloudFormation console). The sign-in does not work before this.
+8. In the application: audience `urn:amazon:cognito:sp:<UserPoolId>` and start URL `https://<DistributionDomainName>/`
+   (the own name after step 4 of "Own address"), both from the outputs of the portal stack (CloudFormation console).
+   The sign-in does not work before this.
 9. Sign in and out with a `SecOps` user; another user is refused.
 
 ### Blocked changes
@@ -153,7 +154,9 @@ In this order. Steps 2, 4 and 8 are the owner's, by hand:
 The run stops, and nothing is executed, on:
 
 - any replacement, and a possible replacement caused by a change of the template itself;
-- a deletion, or a possible replacement, of the table, a bucket, a bucket policy or the user pool;
+- a deletion, or a possible replacement, of the table, a bucket, a bucket policy, the user pool or its client, the
+  distribution, an API or its domain name. Reverting the templates of the own address removes a domain name: go back by
+  stage instead;
 - a deletion of an audit log group (reception, its access log, portal access log, `state`, `findings`, `report`);
 - a change set with no changes listed, or one that cannot be read.
 
@@ -175,6 +178,10 @@ The log shows the stack state, the logical IDs and the kind of error. Read the r
 | `ROLLBACK_COMPLETE` (first creation failed) | Delete the stack, check the leftovers below, run `deploy` again |
 | `ROLLBACK_FAILED` on the first creation | See 'First creation that does not clean up' below |
 | First creation of the portal ends in `ROLLBACK_FAILED` on the user pool | Check that the pool has no users, turn its deletion protection off, delete the stack and the pool, run `deploy` again |
+| "SiteStage cannot skip a step" | Set the next stage in `parameters/org.json`, not a later one |
+| "The stage of the portal stack cannot be read" or "The certificate of the site cannot be read" | Read the stack in the console, then run `deploy` again |
+| "The edge stack gives no certificate of the site" | `SiteStage` is past `prepare` without the certificate: apply `prepare` first |
+| A certificate stays pending validation | `apply` stops after 45 minutes and the stack stays `UPDATE_IN_PROGRESS` until ACM gives up (72 hours); nothing else can be deployed meanwhile. Publish its validation record (ACM console, Region of the stack), wait for the final state, then `deploy` and `apply`. To leave earlier, with the owner's approval: "Cancel update" on a stack being updated, or delete a stack being created |
 | "The site is disabled: the portal stack is not executed" | See 'The site was cut'. Core was executed; after enabling the site, run `deploy` and `apply` again |
 
 #### First creation that does not clean up
@@ -204,6 +211,9 @@ when a working stack is deleted. Their names are fixed, so one that is left behi
    bucket names (also for their policies) and the two log group names. Read it and execute it.
 3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
 
+**Before the edge stack is deleted**, take the site back to the stage `prepare` ("Own address"): CloudFront holds its
+certificate until then. A rebuild also starts in `prepare`.
+
 **Portal stack deleted.** The user pool and the log groups `lg-useast2-fndtrack-portal-access-org` and
 `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report}-org` stay. Delete the edge stack first. Then either import
 those resources (as above, with `templates/portal.yaml`), or delete them (the login domain before the pool) before the next creation.
@@ -211,6 +221,48 @@ A new pool or distribution means step 8 again.
 
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
 The revert keeps the log groups that the change created: `scripts/changesets.sh` stops a plan that removes them.
+
+## Own address
+
+| Name | For |
+|---|---|
+| `finding-tracker.nube-segura.com` (`<site>`) | Site |
+| `api.finding-tracker.nube-segura.com` | Portal API, origin of `/api/*` |
+
+The names are public, also in certificate logs. The stage of the move is `SiteStage` in `parameters/org.json`.
+
+| Stage | Distribution | Origin of `/api/*` | `execute-api` | Sign-in works on |
+|---|---|---|---|---|
+| `prepare` | AWS name and certificate | `execute-api` | Open | AWS name |
+| `both` | Also `<site>`, own certificate, TLS 1.2 | Own API name | Open | AWS name and `<site>` |
+| `own` | Same | Same | **Closed** | `<site>` only |
+
+**Never skip `both`, in either direction:** `deploy` compares with the deployed stage and stops.
+
+The certificate of the site is made by the edge stack (us-east-1). After `prepare`, `deploy` reads its ARN from the output
+of that stack, masks it and passes it to the portal stack; a failed read stops the plan.
+
+In order. Each step leaves a working system if the work stops there.
+
+1. **Temporary certificate** (owner): one public certificate with the two names in us-east-2 of the same account, DNS
+   validation. Publish its two validation records in the DNS repository and wait until it is **Issued**. ACM gives the
+   same record for the same name in the same account, in every Region, so the certificates of the stacks are validated by
+   them. Without the records, `apply` waits for the certificates and runs out of time. Never remove the records while a
+   certificate exists: the renewal needs them.
+2. `deploy` and `apply` in `prepare`. It creates both certificates, the API name and four expiry alarms. The AWS
+   addresses work as before.
+3. DNS aliases, from the outputs of the portal stack (CloudFormation console): `<site>` A and AAAA to CloudFront
+   (`DistributionDomainName`); `api.` A to API Gateway regional, us-east-2 (`ApiRegionalDomainName`). Until step 4,
+   `<site>` gives a TLS error. Go on when `GET https://api.finding-tracker.nube-segura.com/api/state` answers 401. Then
+   delete the temporary certificate.
+4. Set `SiteStage` to `both`, merge, `deploy`, `apply`. Then change the start URL of the SAML application to
+   `https://<site>/` and sign in from the tile. Audience and ACS URL do not change.
+5. Close the tabs still open at the AWS name, then set `SiteStage` to `own`.
+
+**Back:** the previous stage, one at a time. Before `both` to `prepare`, put the start URL back. A change of
+`SiteDomainName` replaces certificates and names, which `deploy` blocks: it needs a design of its own.
+
+The `cloudfront.net` name cannot be removed: after `own` it still loads the page, but its sign-in fails.
 
 ## The site was cut
 
@@ -323,9 +375,37 @@ aws apigatewayv2 get-api --profile <profile> --region us-east-2 --api-id <id> --
 
 ## Cut the portal API
 
-Use the same commands with the id of `apig-useast2-fndtrack-portal-org`. While it is cut, the site opens without data and
-the smoke test of `apply` fails. The template does not set this property either: after a deployment made during a cut,
-check it.
+By `SiteStage`:
+
+| Stage | AWS address | `api.finding-tracker.nube-segura.com` |
+|---|---|---|
+| `prepare`, `both` | Disable it | Change the key of the mapping |
+| `own` | Already closed | Change the key of the mapping |
+
+**AWS address:** the commands of the reception, with the id of `apig-useast2-fndtrack-portal-org`.
+
+**Own name:** give the mapping a random key, so that the root of the name leads nowhere and the stack keeps its resource.
+
+```bash
+aws apigatewayv2 get-api-mappings --profile <profile> --region us-east-2 \
+  --domain-name api.finding-tracker.nube-segura.com
+aws apigatewayv2 update-api-mapping --profile <profile> --region us-east-2 \
+  --domain-name api.finding-tracker.nube-segura.com --api-mapping-id <mapping id> --api-id <api id> \
+  --api-mapping-key "off-$(openssl rand -hex 8)"
+```
+
+To open it again, run the second command with `--api-mapping-key ""`. If the key cannot be changed, delete the mapping
+(`delete-api-mapping`); the stack then names a mapping that no longer exists, and it is created again by a pull request
+that renames its logical ID in the template.
+
+While the API that the site uses is cut, the site opens without data and the smoke test of `apply` fails. During a cut do
+not run `apply`. After any deployment, check both:
+
+```bash
+aws apigatewayv2 get-api --profile <profile> --region us-east-2 --api-id <id> --query DisableExecuteApiEndpoint
+aws apigatewayv2 get-api-mappings --profile <profile> --region us-east-2 \
+  --domain-name api.finding-tracker.nube-segura.com
+```
 
 ## Remove an object or empty a bucket
 
