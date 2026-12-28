@@ -2,7 +2,7 @@
 # lock, and requirements-dev.in includes these pins. boto3 must stay equal to the pin of aws-sam-cli.
 # Regenerate, in this folder, on Linux with Python 3.14 (the option writes "--only-binary :all:" into the lock only):
 #   pip-compile --generate-hashes --pip-args=--only-binary=:all: --strip-extras requirements.in
-boto3==1.44.5
+boto3==1.44.23
 botocore==1.44.23
 jmespath==1.1.0
 python-dateutil==2.9.0.post0
