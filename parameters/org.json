@@ -4,5 +4,5 @@
   "BlockedCountries": ["CN", "RU", "KP", "BY", "IR", "SY"],
   "SiteDownloadThresholdBytes": 1073741824,
   "SiteRequestThreshold": 50000,
-  "DataMode": "sample"
+  "DataMode": "real"
 }

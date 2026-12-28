@@ -45,9 +45,10 @@ repository names into an issue, a pull request or a log.
    wait for the checks: this rule is what stops a merge with a failed one.
 5. Repository public, secret scanning with push protection, approval required for the workflows of every outside
    contributor, and default permissions of `GITHUB_TOKEN` read only (Settings, Actions, General).
-6. After the first deployment: secret of the repository `FINDINGS_INGEST_URL`, with the output `ReceptionUrl` of the
-   stack. It is a secret and not a variable because the logs of a public repository are public and show variables. Load
-   it through stdin, so that it is never printed, with the profile of the account of the stack:
+6. After the first deployment: in each repository that sends reports, the secret `FINDINGS_INGEST_URL`, with the
+   output `ReceptionUrl` of the stack. It is a secret and not a variable because the logs of a public repository are
+   public and show variables. Load it through stdin, so that it is never printed, with the profile of the account of
+   the stack:
 
    ```bash
    aws cloudformation describe-stacks --profile <profile> --region us-east-2 --stack-name <stack> \
@@ -55,7 +56,7 @@ repository names into an issue, a pull request or a log.
      gh secret set FINDINGS_INGEST_URL --repo <owner>/<repository>
    ```
 
-   `<stack>` is `stack_name` of the core stack in `samconfig.toml`. Only the two test workflows of this repository use the secret.
+   `<stack>` is `stack_name` of the core stack in `samconfig.toml`. No workflow of this repository uses the secret.
 
 ### What protects the deployment
 
@@ -97,8 +98,8 @@ again).
 
 `plan` uploads the packages with `--force-upload`. `apply` uses the packages of the plan.
 
-`data_mode` of the site comes from `DataMode` in `parameters/org.json`: `sample` shows the notice of fake data. Set it
-to `real` in a pull request, applied before the first registered repository sends real reports.
+`data_mode` of the site comes from `DataMode` in `parameters/org.json`, and `apply` publishes it: `real` for real
+reports; `sample` shows the notice of fake data.
 
 `apply` refuses a plan when `main` has moved, when there is a newer `deploy` run, when that run did not succeed or when
 the change set is gone. Run `deploy` again. The two workflows share one queue with room for one waiting run.
@@ -281,7 +282,7 @@ an operator acts**.
 Point-in-time recovery keeps 35 days. A restore always makes a **new table**, without the resource policy, point-in-time
 recovery, deletion protection or tags: **add them before using it**.
 
-1. Set the limit of the reception to 0 (below), so that nothing new is processed.
+1. Cut the reception (below), so that nothing new is processed.
 2. Save the policy of the current table: `aws dynamodb get-resource-policy --resource-arn <table ARN>`.
 3. Restore with the break-glass role to `tb-useast2-fndtrack-history-restore-org`:
    `aws dynamodb restore-table-to-point-in-time`.
@@ -299,20 +300,32 @@ AWS**. For a loss or a bad write use the recovery above.
 
 ## Cut the reception
 
-To stop abuse, set the limit of the stage to 0. Every request then gets 429.
+To stop abuse, disable the default address of the API. Every request then gets 404. Tried on the reception on
+2026-12-28: the cut acts in about 2 seconds; after reopening, normal answers return in about 4 seconds, and the
+configuration of the API is the same as before.
 
 ```bash
-aws apigatewayv2 update-stage --api-id <id of apig-useast2-fndtrack-ingest-org> --stage-name '$default' \
-  --default-route-settings ThrottlingRateLimit=0,ThrottlingBurstLimit=0
+aws apigatewayv2 update-api --profile <profile> --region us-east-2 \
+  --api-id <id of apig-useast2-fndtrack-ingest-org> --disable-execute-api-endpoint
 ```
 
-To open it again, use `ThrottlingRateLimit=2,ThrottlingBurstLimit=50`. A deployment that does not change the stage
-leaves the 0 in place. The sending step of each pilot retries and then warns; the next run sends the state again.
+To open it again, run the same command with `--no-disable-execute-api-endpoint`. The requests received during the cut
+are neither counted nor logged, so the alarm returns to OK: that does not mean that the abuse ended.
+
+While it is cut, the sending step of each pilot does not retry: it warns that the report was not sent and the job stays
+green. The next run sends the state again.
+
+The template does not set this property: after a deployment made during a cut, check it.
+
+```bash
+aws apigatewayv2 get-api --profile <profile> --region us-east-2 --api-id <id> --query DisableExecuteApiEndpoint
+```
 
 ## Cut the portal API
 
-To stop it by hand, set the limit of `apig-useast2-fndtrack-portal-org` to 0 as above; to open it again, use
-`ThrottlingRateLimit=2,ThrottlingBurstLimit=20`.
+Use the same commands with the id of `apig-useast2-fndtrack-portal-org`. While it is cut, the site opens without data and
+the smoke test of `apply` fails. The template does not set this property either: after a deployment made during a cut,
+check it.
 
 ## Remove an object or empty a bucket
 
