@@ -1,8 +1,7 @@
-"""Sends one report to the reception: `python -I send.py [--expect-rejected] <tool> <report.json>`.
+"""Sends one report to the reception: `python -I send.py <tool> <report.json>`.
 
-It never makes a workflow fail: every problem ends in one warning line without detail and exit code 0. With
-`--expect-rejected`, used only by the negative test of this repository, the exit code is 1 unless every request is
-refused. The contract is `findings_tracker.domain.report`, taken from the same checkout: there is no second copy.
+It never makes a workflow fail: every problem ends in one warning line without detail and exit code 0. The contract
+is `findings_tracker.domain.report`, taken from the same checkout: there is no second copy.
 """
 
 import gzip
@@ -34,9 +33,8 @@ except Exception:
         raise
     # For example, a Python too old to read the contract.
     print("::warning::The findings report was not sent.")
-    raise SystemExit(int("--expect-rejected" in sys.argv)) from None
+    raise SystemExit(0) from None
 
-OTHER_AUDIENCE = f"{AUDIENCE}-other"
 URL_VARIABLE = "FINDINGS_INGEST_URL"
 TOKEN_URL_VARIABLE = "ACTIONS_ID_TOKEN_REQUEST_URL"  # noqa: S105 - the name of a variable
 TOKEN_REQUEST_VARIABLE = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"  # noqa: S105 - the name of a variable
@@ -123,7 +121,7 @@ def _token(audience: str, runtime: Runtime) -> tuple[int, str]:
     return status, token
 
 
-def deliver(url: str, body: bytes, audience: str | None, runtime: Runtime) -> tuple[int | None, list[int | None]]:
+def deliver(url: str, body: bytes, runtime: Runtime) -> tuple[int | None, list[int | None]]:
     """The last status, and the answers to the earlier times that the report was posted (`None`: no answer).
 
     A new token is requested right before each attempt, because it lives for a few minutes only.
@@ -136,11 +134,10 @@ def deliver(url: str, body: bytes, audience: str | None, runtime: Runtime) -> tu
         try:
             # A gzip file, not an encoded JSON: the reception only takes a body that reaches it as binary.
             headers = {"Content-Type": "application/gzip"}
-            if audience:
-                status, token = _token(audience, runtime)
-                if not token:
-                    continue
-                headers["Authorization"] = f"Bearer {token}"
+            status, token = _token(AUDIENCE, runtime)
+            if not token:
+                continue
+            headers["Authorization"] = f"Bearer {token}"
             posts.append(None)
             status = posts[-1] = runtime.transport("POST", url, headers, body)[0]
         except OSError, HTTPException:
@@ -177,7 +174,7 @@ def endpoint(environ: Mapping[str, str], tool: Tool) -> str:
 def send_report(data: bytes, tool: Tool, runtime: Runtime) -> None:
     """One line: a warning unless the report arrived as it was."""
     body, reason = compressed_body(data, tool)
-    status, earlier = deliver(endpoint(runtime.environ, tool), body, AUDIENCE, runtime)
+    status, earlier = deliver(endpoint(runtime.environ, tool), body, runtime)
     # A 429 refused the request. After any other failed post, what is stored can be this report.
     if status == 202 or (status == 200 and 503 not in earlier and any(answer != 429 for answer in earlier)):
         if reason:
@@ -193,39 +190,12 @@ def send_report(data: bytes, tool: Tool, runtime: Runtime) -> None:
         print(f"::warning::The {tool} report was not sent.")
 
 
-def check_rejections(data: bytes, tool: Tool, runtime: Runtime) -> int:
-    """For a run that the reception must refuse: a pull request, or a branch that is not `main`."""
-    url, body = endpoint(runtime.environ, tool), compressed_body(data, tool)[0]
-    cases: list[tuple[str, str | None, int]] = [("no token", None, 401)]
-    if runtime.environ.get(TOKEN_URL_VARIABLE):
-        cases.append(("another audience", OTHER_AUDIENCE, 401))
-        cases.append(("this branch or event", AUDIENCE, 403))
-    else:
-        print("::notice::This run cannot request a token: only the request without a token is checked.")
-    failures = 0
-    for name, audience, expected in cases:
-        status = deliver(url, body, audience, runtime)[0]
-        if status == expected:
-            print(f"Rejected as expected ({expected}): {name}.")
-        else:
-            failures += 1
-            print(f"::error::Expected {expected} and got {status or 'no answer'}: {name}.")
-    return int(failures > 0)
-
-
 def main(argv: list[str], runtime: Runtime) -> int:
-    expect_rejected = argv[:1] == ["--expect-rejected"]
     try:
-        name, path = argv[1:] if expect_rejected else argv
-        tool, data = Tool(name), Path(path).read_bytes()
-        if expect_rejected:
-            return check_rejections(data, tool, runtime)
-        send_report(data, tool, runtime)
+        name, path = argv
+        send_report(Path(path).read_bytes(), Tool(name), runtime)
     except Exception:
         # No detail: the text of an exception can carry the token or a part of the report.
-        if expect_rejected:
-            print("::error::The rejections could not be checked.")
-            return 1
         print("::warning::The findings report was not sent.")
     return 0
 

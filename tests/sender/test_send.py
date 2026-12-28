@@ -171,23 +171,6 @@ def test_a_report_replaced_by_a_failed_mark_leaves_one_warning(
     assert run(Portal(*answers), capsys, "checkov", str(path)) == (0, output or warning)
 
 
-def test_the_negative_check_passes_only_when_every_request_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ("--expect-rejected", "checkov", str(SAMPLE))
-    portal = Portal(401, 401, 403)
-    assert run(portal, capsys, *argv)[0] == 0
-    assert "Authorization" not in portal.posts[0][2]
-    assert portal.audiences == ["nubesegura-findings-tracker-other", "nubesegura-findings-tracker"]
-
-    code, output = run(Portal(401, 401, 202), capsys, *argv)
-    assert code == 1
-    assert "Expected 403 and got 202" in output
-
-    fork = Portal(401)
-    assert run(fork, capsys, *argv, **{send.TOKEN_URL_VARIABLE: ""})[0] == 0
-    assert not fork.tokens
-    assert run(Portal(), capsys, *argv, **{send.URL_VARIABLE: ""})[0] == 1
-
-
 class Handler(BaseHTTPRequestHandler):
     paths: ClassVar[list[str]] = []
     release = threading.Event()
