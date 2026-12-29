@@ -3,9 +3,9 @@
 Receives the reports of the security tools of each repository, keeps the history of their findings and shows it,
 behind sign-in, to the security operations group.
 
-**Status:** in construction, waiting for the first real report. The portal has the screens Repositories, Findings, with
+**Status:** in construction, with real reports. The portal has the screens Repositories, Findings, with
 the detail of each finding, and Scans, with the download of the original report. `config/repositories.json` lists the
-first pilot; the other pilots join later.
+first pilot and two public test repositories with findings on purpose; the other pilots join later.
 
 ## Local demonstration
 

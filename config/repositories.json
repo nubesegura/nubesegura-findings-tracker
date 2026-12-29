@@ -11,6 +11,25 @@
         "gitleaks": ".github/workflows/findings-report.yml"
       },
       "epoch": 1
+    },
+    {
+      "repository_id": 1516158196,
+      "visibility": "public",
+      "name": "nubesegura-findings-honeypot-software",
+      "workflows": {
+        "pip-audit": ".github/workflows/findings-report.yml",
+        "gitleaks": ".github/workflows/findings-report.yml"
+      },
+      "epoch": 1
+    },
+    {
+      "repository_id": 1516158250,
+      "visibility": "public",
+      "name": "nubesegura-findings-honeypot-infra",
+      "workflows": {
+        "checkov": ".github/workflows/infra-scan.yml"
+      },
+      "epoch": 1
     }
   ]
 }
