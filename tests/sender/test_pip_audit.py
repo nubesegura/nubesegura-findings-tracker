@@ -10,6 +10,8 @@ import pytest
 from sender import main, pip_audit, send
 from sender.evidence import ScanFailed
 
+from findings_tracker.adapters.tools import read_scan
+from findings_tracker.domain.identity import PipAuditIdentity
 from findings_tracker.domain.report import FailureReason, PipAuditReport, Tool, parse_report
 
 FILES = [
@@ -20,6 +22,7 @@ FILES = [
     "web/pubspec.lock",
     "requirements.in",
 ]
+HASH = "--hash=sha256:00"
 VULNERABLE = {"id": "PYSEC-0000-0001", "aliases": ["GHSA-fake"], "fix_versions": ["9"], "description": "never sent"}
 ANSWER = {
     "dependencies": [
@@ -47,7 +50,7 @@ def repository(tmp_path: Path, ignored: str = "") -> Path:
     for name in FILES:
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text('sample-package==1.0\nOnly_Windows==2.0 ; sys_platform == "win32"\n')
+        path.write_text(f'sample-package==1.0 {HASH}\nOnly_Windows==2.0 ; sys_platform == "win32" {HASH}\n')
     (tmp_path / ".github").mkdir()
     (tmp_path / pip_audit.IGNORE_FILE).write_text(ignored)
     return tmp_path
@@ -99,8 +102,9 @@ def test_an_exclusion_that_cannot_be_read_fails_the_scan(tmp_path: Path) -> None
     ],
 )
 def test_a_pinned_version_that_was_not_audited_is_not_evaluated(tmp_path: Path, lines: str) -> None:
-    (tmp_path / "requirements.txt").write_text(lines, encoding="utf-8")
-    answer = {"dependencies": [{"name": "sample-package", "version": "1.0", "vulns": []}]}
+    (tmp_path / "requirements.txt").write_text(f"{lines}last-package==3.0 \\\n    {HASH}\n", encoding="utf-8")
+    audited = [("sample-package", "1.0"), ("last-package", "3.0")]
+    answer = {"dependencies": [{"name": name, "version": version, "vulns": []} for name, version in audited]}
     audit = Audit(stdout=json.dumps(answer), code=0)
     report = json.loads(pip_audit.scan("tool-python", tmp_path, ["requirements.txt"], run=audit))
     expected = "sample-package" if "0.9" in lines else "other-package"
@@ -127,7 +131,60 @@ def test_a_skipped_line_that_is_not_a_package_name_fails_the_scan_and_never_leav
 
 @pytest.mark.parametrize("line", ["-r base.txt", "--requirement=base.txt", "  -rbase.txt"])
 def test_a_file_that_includes_another_is_not_audited(tmp_path: Path, line: str) -> None:
-    (tmp_path / "requirements.txt").write_text(f"{line}\n")
+    (tmp_path / "requirements.txt").write_text(f"{line}\nsample-package==1.0 {HASH}\n")
     with pytest.raises(ScanFailed) as failed:
         pip_audit.scan("tool-python", tmp_path, ["requirements.txt"], run=Audit())
     assert failed.value.reason == FailureReason.FILE_NOT_AUDITED
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "sample-package==1.0\n",
+        "-r base.txt\nsample-package>=1.0\n",
+        "# compiled with --hash\nsample-package==1.0  # no --hash=sha256:00\n",
+        "# only a comment\n",
+        "",
+    ],
+)
+def test_a_file_without_hashes_is_not_scanned_and_the_others_are_audited(tmp_path: Path, lines: str) -> None:
+    (tmp_path / "requirements.txt").write_text(lines)
+    (tmp_path / "function-requirements.lock").write_text(f"sample-package==1.0 {HASH}\n")
+    audit = Audit()
+    files = ["requirements.txt", "function-requirements.lock"]
+    report = parse_report(pip_audit.scan("tool-python", tmp_path, files, run=audit), Tool.PIP_AUDIT)
+    assert report["not_scanned"] == ["requirements.txt"]  # type: ignore[typeddict-item]
+    assert report["targets"] == [{"path": "function-requirements.lock", "packages": 1}]  # type: ignore[typeddict-item]
+    assert [command[-1] for command in audit.commands] == [str(tmp_path / "function-requirements.lock")]
+
+
+def test_a_txt_of_a_lock_without_hashes_is_not_scanned_and_its_findings_stay_open(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = ["requirements.txt", "requirements.lock", "function-requirements.lock"]
+    lines = [f"sample-package==1.0 {HASH}", "sample-package==1.0", f"other==1.0 {HASH}"]
+    for name, line in zip(files, lines, strict=True):
+        (tmp_path / name).write_text(f"{line}\n")
+    audit = Audit()
+    report = parse_report(pip_audit.scan("tool-python", tmp_path, files, run=audit), Tool.PIP_AUDIT)
+    assert report["not_scanned"] == ["requirements.lock", "requirements.txt"]  # type: ignore[typeddict-item]
+    # The lock is still the source of truth: the `.txt` is not audited in its place.
+    assert [command[-1] for command in audit.commands] == [str(tmp_path / "function-requirements.lock")]
+    stored = PipAuditIdentity("requirements.txt", "sample-package", frozenset({"PYSEC-0000-0001"}))
+    evidence = read_scan(report, frozenset()).evidence
+    assert evidence is not None and not evidence.evaluates(stored)
+    assert capsys.readouterr().out == "::warning::pip-audit did not audit 2 requirement file(s).\n"
+
+
+def test_a_scan_that_can_audit_no_file_fails(tmp_path: Path) -> None:
+    (tmp_path / "requirements.txt").write_text("sample-package==1.0\n")
+    audit = Audit()
+    with pytest.raises(ScanFailed) as failed:
+        pip_audit.scan("tool-python", tmp_path, ["requirements.txt"], run=audit)
+    assert failed.value.reason == FailureReason.FILE_NOT_AUDITED
+    assert not audit.commands
+
+
+def test_a_repository_without_requirement_files_has_an_empty_report(tmp_path: Path) -> None:
+    report = json.loads(pip_audit.scan("tool-python", tmp_path, ["README.md"], run=Audit()))
+    assert (report["result"], report["targets"], report["not_scanned"]) == ("ok", [], [])

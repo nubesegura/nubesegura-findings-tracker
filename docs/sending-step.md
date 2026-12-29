@@ -6,7 +6,8 @@ checkout of the caller and sends one report. Pin it by full commit SHA.
 ## What the repository needs
 
 - Its entry in `config/repositories.json`, with these workflow files: `infra-scan.yml` for Checkov and
-  `findings-report.yml` for pip-audit and gitleaks.
+  `findings-report.yml` for pip-audit and gitleaks. A tool that the entry does not list is not expected, and the
+  repository then leaves out its job and secret.
 - The secret `FINDINGS_INGEST_URL`, the address of the reception, given as `env` of the step that calls the action.
   It is a secret and never a variable: public logs print variables.
 - For Checkov, the secret `CHECKOV_RULES_READ_TOKEN`. Only the checkout of the rules gets it, not the action.
@@ -151,10 +152,15 @@ Exceptions of the central rules are not applied: an excepted result is sent as a
 ## pip-audit
 
 Only the files that git tracks named `requirements*.txt` or `*requirements*.lock` are audited; a `.txt` with a `.lock`
-of the same name is skipped. A line `-r` or `--requirement` is not supported and fails the scan. Nothing is installed,
-so each file must list every package, direct and indirect, pinned and with hashes; otherwise the scan fails.
-A requirement that gives an address without a package name also fails the scan: the whole line, which can hold a
-credential, is never sent.
+of the same name is skipped. Nothing is installed, so a file is audited only if it lists every package, direct and
+indirect, pinned and with hashes.
+
+A file without any `--hash` option (also an empty one) is not audited: the report lists it as not scanned, its earlier
+findings stay as they were and the other files are audited. When that file is a `.lock`, the `.txt` of the same name is
+listed as not scanned too. The step prints one warning with the number of files not audited; the portal does not show
+them, only the report does. If there are requirement files and none can be audited, the scan fails. A file with hashes
+fails the scan if it is broken, partly hashed or has a line `-r` or `--requirement`. A requirement that gives an address
+without a package name also fails the scan: the whole line, which can hold a credential, is never sent.
 
 Accepted exclusions are in `.github/pip-audit-ignore.txt`, one per line:
 
