@@ -27,13 +27,18 @@ def registry_of(*entries: dict[str, Any]) -> bytes:
     return json.dumps({"repository_owner_id": 7, "repositories": list(entries)}).encode()
 
 
-def test_the_committed_list_has_the_first_pilot_and_no_test_sender() -> None:
+def test_the_committed_list_has_the_pilots_and_no_test_sender() -> None:
     registry = load_registry(CONFIG)
 
-    # Until the portal has its own address, only the public first pilot sends.
+    # Only public repositories send.
     listed = [(r.name, r.private, r.test_until, r.stream_key) for r in registry.repositories]
-    assert listed == [("nubesegura-aws-cfn-hooks", False, None, "1506518229")]
-    assert set(registry.repositories[0].workflows) == set(Tool)
+    assert listed == [
+        ("nubesegura-aws-cfn-hooks", False, None, "1506518229"),
+        ("nubesegura-findings-honeypot-software", False, None, "1516158196"),
+        ("nubesegura-findings-honeypot-infra", False, None, "1516158250"),
+    ]
+    tools = [set(r.workflows) for r in registry.repositories]
+    assert tools == [set(Tool), {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}]
     # The removed test sender is refused.
     assert registry.find(registry.repository_owner_id, 1509550041, date(2026, 12, 1)) is None
 
