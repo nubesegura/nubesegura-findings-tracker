@@ -26,6 +26,9 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 _PINNED = re.compile(r"^[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?[ \t]*==[ \t]*([^\s;\\#=]+)", re.MULTILINE)
 # pip-audit follows an included file, but what it leaves out there cannot be told.
 _INCLUDE = re.compile(r"^[ \t]*(?:-r|--requirement)", re.MULTILINE)
+# pip takes a `#` at the start of a line or after a space as a comment.
+_COMMENT = re.compile(r"(?<!\S)#.*")
+_HASH = re.compile(r"(?<!\S)--hash(?=[\s=])")
 
 
 def _pair(name: str, version: str) -> tuple[str, str]:
@@ -77,6 +80,7 @@ def scan(python: str, repository: Path, tracked: Sequence[str], *, run: Run = su
     tool = [python, "-I", "-m", "pip_audit"]
     ignored = _ignored(repository)
     targets, findings, not_evaluated = [], list[PipAuditFinding](), list[PipAuditNotEvaluated]()
+    not_scanned = list[str]()
     with tempfile.TemporaryDirectory() as scratch:
         folder = Path(scratch)
         version = execute([*tool, "--version"], seconds=AUDIT_SECONDS, cwd=folder, run=run).stdout.split()
@@ -86,6 +90,10 @@ def scan(python: str, repository: Path, tracked: Sequence[str], *, run: Run = su
             path = (repository / name).resolve()
             command = [*tool, "--disable-pip", "--format", "json", "--progress-spinner", "off", "-r", str(path)]
             text = path.read_text(encoding="utf-8-sig")
+            # Without hashes the tool cannot audit the file unless it installs; its findings stay as they were.
+            if not _HASH.search(_COMMENT.sub("", text)):
+                not_scanned.append(name)
+                continue
             if _INCLUDE.search(text):
                 raise ScanFailed(FailureReason.FILE_NOT_AUDITED)
             packages = _audit(command + ignored.get(name, []), folder, run)
@@ -100,5 +108,15 @@ def scan(python: str, repository: Path, tracked: Sequence[str], *, run: Run = su
             skipped |= {package for package, version in {_pair(*found) for found in _PINNED.findall(text)} - seen}
             not_evaluated += [{"file": name, "name": package} for package in sorted(skipped)]
             targets.append({"path": name, "packages": len(audited)})
-    content = {"targets": targets, "findings": findings, "not_evaluated": not_evaluated, "not_scanned": []}
+    # A report that looked at no file would read as a clean one.
+    if not_scanned and not targets:
+        raise ScanFailed(FailureReason.FILE_NOT_AUDITED)
+    # A `.txt` that was left to its lock was not audited either when the lock was not.
+    twins = [f"{name.removesuffix('.lock')}.txt" for name in not_scanned if name.endswith(".lock")]
+    not_scanned += [twin for twin in twins if twin in tracked and PurePosixPath(twin).name.startswith("requirements")]
+    if not_scanned:
+        # Only the number: nothing of the repository goes to a public log.
+        print(f"::warning::pip-audit did not audit {len(not_scanned)} requirement file(s).")
+    content = {"targets": targets, "findings": findings, "not_evaluated": not_evaluated}
+    content |= {"not_scanned": sorted(not_scanned)}
     return report(Tool.PIP_AUDIT, version[1], content)
