@@ -51,6 +51,12 @@ class FindingsFilter {
   };
 }
 
+/// The whole identifier of a rule of the organization.
+final RegExp _organizationRule = RegExp(r'^SC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3}$');
+
+/// The page of a rule in the controls portal, without the rule.
+const String _controlPage = 'https://controls.nube-segura.com/#/controls/';
+
 class Finding {
   const Finding({
     required this.id,
@@ -124,6 +130,13 @@ class Finding {
   final List<String> versions;
   final int daysOpen;
   final bool overdue;
+
+  /// The page of the control of a Checkov rule of the organization, or null.
+  /// The checked identifier is the only text of a report in the address.
+  Uri? get controlPage =>
+      tool == Tool.checkov && _organizationRule.hasMatch(rule)
+      ? Uri.parse('$_controlPage$rule')
+      : null;
 
   /// The package with its versions, or null for a finding of a file.
   String? get packageVersions => package == null

@@ -73,6 +73,11 @@ class WebBrowser implements Browser {
   @override
   void leaveTo(Uri address) => web.window.location.replace(address.toString());
 
+  @override
+  void openTab(Uri address) {
+    web.window.open(address.toString(), '_blank', 'noopener,noreferrer');
+  }
+
   void reload() => web.window.location.reload();
 
   @override

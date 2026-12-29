@@ -95,7 +95,10 @@ class _FindingScreenState extends State<FindingScreen> {
                         padding: EdgeInsets.all(
                           isCompact(context) ? AppSpacing.md : AppSpacing.lg,
                         ),
-                        child: _Detail(data),
+                        child: _Detail(
+                          data,
+                          onOpen: widget.portal.session.browser.openTab,
+                        ),
                       ),
                     ),
                   ),
@@ -109,9 +112,12 @@ class _FindingScreenState extends State<FindingScreen> {
 }
 
 class _Detail extends StatelessWidget {
-  const _Detail(this.detail);
+  const _Detail(this.detail, {required this.onOpen});
 
   final FindingDetail detail;
+
+  /// Opens an address in a new tab.
+  final ValueChanged<Uri> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +127,7 @@ class _Detail extends StatelessWidget {
     final String? package = finding.packageVersions;
     final String? resource = finding.resource;
     final int? line = finding.line;
+    final Uri? control = finding.controlPage;
     // Texts of a report, complete and plain.
     final List<(String, String)> fields = <(String, String)>[
       (
@@ -169,6 +176,17 @@ class _Detail extends StatelessWidget {
             );
           },
         ),
+        if (control != null) ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          TextButton.icon(
+            onPressed: () => onOpen(control),
+            icon: const Icon(Icons.open_in_new),
+            label: Text(
+              l10n.viewControl,
+              semanticsLabel: l10n.viewControlNewTab,
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
         Semantics(
           header: true,

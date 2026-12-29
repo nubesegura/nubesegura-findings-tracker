@@ -77,6 +77,8 @@
   "noLongerReportedExplanation": "The tool stopped reporting it. It may have been corrected, or excluded in the repository.",
   "findingNotFound": "This finding does not exist",
   "goToFindings": "Go to findings",
+  "viewControl": "View control",
+  "viewControlNewTab": "View control, opens in a new tab",
   "history": "History",
   "eventOpened": "Opened",
   "lastSeen": "Last seen",

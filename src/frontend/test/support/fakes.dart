@@ -23,6 +23,7 @@ class FakeBrowser implements Browser {
   String? pending;
   Uri? left;
   int announced = 0;
+  final List<Uri> opened = <Uri>[];
   void Function()? elsewhere;
 
   final Map<String, Uint8List> saved = <String, Uint8List>{};
@@ -35,6 +36,9 @@ class FakeBrowser implements Browser {
 
   @override
   void leaveTo(Uri address) => left = address;
+
+  @override
+  void openTab(Uri address) => opened.add(address);
 
   @override
   String? readPending() => pending;
@@ -221,7 +225,7 @@ Map<String, Object?> reopenedDetail() => <String, Object?>{
 Map<String, Object?> solvedDetail() => <String, Object?>{
   ...finding(
     4,
-    rule: 'SC-SAMPLE-002',
+    rule: 'SC-SAMPLE-S3-002',
     severity: 'medium',
     state: 'solved',
     line: 12,
