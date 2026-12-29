@@ -478,6 +478,18 @@ abstract class AppLocalizations {
   /// **'Go to findings'**
   String get goToFindings;
 
+  /// No description provided for @viewControl.
+  ///
+  /// In en, this message translates to:
+  /// **'View control'**
+  String get viewControl;
+
+  /// No description provided for @viewControlNewTab.
+  ///
+  /// In en, this message translates to:
+  /// **'View control, opens in a new tab'**
+  String get viewControlNewTab;
+
   /// No description provided for @history.
   ///
   /// In en, this message translates to:

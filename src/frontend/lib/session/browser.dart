@@ -11,6 +11,9 @@ abstract interface class Browser {
   /// Leaves the page, replacing the current history entry.
   void leaveTo(Uri address);
 
+  /// Opens `address` in a new tab, which gets no access to this one.
+  void openTab(Uri address);
+
   /// The only value kept across the visit to the login, for this tab. It never
   /// holds a token.
   String? readPending();

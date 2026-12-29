@@ -460,6 +460,64 @@ void main() {
       expect(find.text('3 days open'), findsOneWidget);
     });
 
+    testWidgets('a rule of the organization links to its control', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final Harness h = Harness()..backend.detail = solvedDetail();
+      await openAt(tester, address, harness: h);
+      final Uri control = Uri.parse(
+        'https://controls.nube-segura.com/#/controls/SC-SAMPLE-S3-002',
+      );
+
+      expect(
+        tester.getSemantics(find.text('View control')),
+        isSemantics(isButton: true, label: 'View control, opens in a new tab'),
+      );
+      await tester.tap(find.text('View control'));
+      expect(h.browser.opened, <Uri>[control]);
+
+      final FocusNode link = Focus.of(
+        tester.element(find.text('View control')),
+      );
+      for (int i = 0; i < 10 && !link.hasPrimaryFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(link.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(h.browser.opened, <Uri>[control, control]);
+      semantics.dispose();
+    });
+
+    for (final (String name, String tool, String rule)
+        in <(String, String, String)>[
+          ('pip-audit', 'pip-audit', 'SC-AWS-S3-001'),
+          ('gitleaks', 'gitleaks', 'SC-AWS-S3-001'),
+          ('a rule of another kind', 'checkov', 'CKV_AWS_1'),
+          ('lower case', 'checkov', 'sc-aws-s3-001'),
+          ('text before', 'checkov', 'XSC-AWS-S3-001'),
+          ('text after', 'checkov', 'SC-AWS-S3-0012'),
+          ('a line break', 'checkov', 'SC-AWS-S3-001\n'),
+          ('a second line', 'checkov', 'SC-AWS-S3-001\nx'),
+          ('path characters', 'checkov', 'SC-AWS-../-001'),
+          ('a query', 'checkov', 'SC-AWS-S3-001?a=1'),
+        ]) {
+      testWidgets('no link for $name', (WidgetTester tester) async {
+        final Harness h = Harness()
+          ..backend.detail = <String, Object?>{
+            ...solvedDetail(),
+            'tool': tool,
+            'rule': rule,
+          };
+        await openAt(tester, address, harness: h);
+
+        expect(find.text('11 days open'), findsOneWidget);
+        expect(find.text('View control'), findsNothing);
+        expectPlain(tester, rule);
+      });
+    }
+
     testWidgets('fits a phone at 200 %', (WidgetTester tester) async {
       final Harness h = Harness()..backend.detail = solvedDetail();
       await openAt(tester, address, harness: h, size: narrow, textScale: 2);

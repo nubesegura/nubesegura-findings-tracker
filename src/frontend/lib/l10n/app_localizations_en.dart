@@ -249,6 +249,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get goToFindings => 'Go to findings';
 
   @override
+  String get viewControl => 'View control';
+
+  @override
+  String get viewControlNewTab => 'View control, opens in a new tab';
+
+  @override
   String get history => 'History';
 
   @override
