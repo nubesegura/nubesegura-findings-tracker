@@ -81,7 +81,7 @@ jobs:
 ## One more job in `.github/workflows/infra-scan.yml`
 
 Add a weekly `schedule` to the workflow, give the existing jobs `if: github.event_name != 'schedule'` (keeping their
-other conditions) and add this job. `RULES_REPOSITORY` and `RULES_COMMIT` are the ones the workflow already has, so
+other conditions) and add this job. `RULES_REPOSITORY` and `RULES_REF` are the ones the workflow already has, so
 both jobs use the same rules. The token is never given to the jobs of pull requests together with `id-token: write`.
 
 ```yaml
@@ -103,7 +103,7 @@ both jobs use the same rules. The token is never given to the jobs of pull reque
         continue-on-error: true
         with:
           repository: ${{ env.RULES_REPOSITORY }}
-          ref: ${{ env.RULES_COMMIT }}
+          ref: ${{ env.RULES_REF }}
           token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
           path: checkov-custom-rules
           persist-credentials: false
