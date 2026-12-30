@@ -37,7 +37,6 @@ ENVIRON = {
     "REPORTS_BUCKET": BUCKET,
     "HISTORY_TABLE": TABLE,
     "REGISTRY_FILE": str(ROOT / "tests/data/repositories.json"),
-    "PRIVATE_REPOSITORY_NAMES": "{}",
 }
 REPOSITORY = "1482442696"  # listed
 SAMPLES: dict[Tool, dict[str, Any]] = {

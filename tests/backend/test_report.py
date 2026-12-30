@@ -175,7 +175,7 @@ def test_the_object_key_keeps_the_order_of_the_scans() -> None:
     key = report.report_key("T42", Tool.PIP_AUDIT, newer)
     assert key == "reports/T42/pip-audit/0001-0000000010-0001.json.gz"
     assert report.parse_report_key(key) == ("T42", Tool.PIP_AUDIT, newer)
-    assert report.parse_report_key("summary/latest.txt") is None
+    assert report.parse_report_key("other/sample.txt") is None
 
 
 def test_the_types_name_the_fields_of_the_contract() -> None:

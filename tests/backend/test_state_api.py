@@ -197,6 +197,17 @@ def test_a_wrong_configuration_answers_503_and_nothing_else(capsys: pytest.Captu
     assert logged(capsys)[0]["variable"] == "CLIENT_ID"
 
 
+@pytest.mark.parametrize("wrong", ["", "not json", "[]", '{"one": "name"}', '{"7": ["sample-hidden-name"]}'])
+def test_wrong_private_names_close_the_function_without_showing_them(
+    wrong: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    response = build(ENVIRON | {"PRIVATE_REPOSITORY_NAMES": wrong})(request())
+
+    out = capsys.readouterr().out
+    assert response["statusCode"] == 503
+    assert "PRIVATE_REPOSITORY_NAMES" in out and "sample-hidden-name" not in out
+
+
 def test_the_handler_is_wired_at_cold_start(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in (ENVIRON | {"AWS_DEFAULT_REGION": "us-east-2"}).items():
         monkeypatch.setenv(name, value)

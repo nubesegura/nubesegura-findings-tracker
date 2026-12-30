@@ -9,7 +9,7 @@ first pilot and two public test repositories with findings on purpose; the other
 
 ## Local demonstration
 
-After `bash scripts/ci_local.sh setup`, one command shows the history of fake findings and the page of stage 1, without
+After `bash scripts/ci_local.sh setup`, one command shows the history of fake findings, without
 an AWS account or network:
 
 ```bash
@@ -18,8 +18,8 @@ an AWS account or network:
 
 ## Configuration
 
-The reception function reads `REPORTS_BUCKET` and `REGISTRY_FILE`. The processing function reads the same two,
-`HISTORY_TABLE` and, for its page, `PRIVATE_REPOSITORY_NAMES`. `.env.example` lists them.
+The reception function reads `REPORTS_BUCKET` and `REGISTRY_FILE`. The processing function reads the same two
+and `HISTORY_TABLE`. `.env.example` lists them.
 
 ## Local checks
 

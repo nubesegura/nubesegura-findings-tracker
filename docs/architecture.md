@@ -10,8 +10,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 2. It sends the report with the OIDC token of GitHub Actions. API Gateway verifies the token; the reception function checks the repository, the branch, the event and the content.
 3. The report is stored in a private bucket. That starts the processing function.
 4. The processing function compares the report with the open findings and records what appeared, what was solved and what came back. A finding closes only if the scan evaluated it and did not find it.
-5. Stage 1: it also writes a text page that the security team opens in the S3 console.
-6. Stages 2 and 3: a website on CloudFront. The user signs in with IAM Identity Center through Cognito, and each function reads the groups of the user live before it answers.
+5. A website on CloudFront. The user signs in with IAM Identity Center through Cognito, and each function reads the groups of the user live before it answers.
 
 ## Decisions
 
@@ -40,8 +39,8 @@ Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resol
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
-| Reports bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-reports-<account-id>-org` | `reports/` and `summary/`; private, SSE-KMS with the AWS managed key and bucket key, versioning, 365 days on `reports/`, old versions 1 day; retained | S1 |
-| Reports bucket policy | `AWS::S3::BucketPolicy` | - | TLS required; closed list of principals; the security team reads only `summary/*` | S1 |
+| Reports bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-reports-<account-id>-org` | `reports/`; private, SSE-KMS with the AWS managed key and bucket key, versioning, 365 days on `reports/`, 1 day on the retired `summary/`, old versions 1 day; retained | S1 |
+| Reports bucket policy | `AWS::S3::BucketPolicy` | - | TLS required; closed list of principals; the security team reads no object | S1 |
 | Access log bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-accesslogs-<account-id>-org` | Private, SSE-S3, versioning, 90 days | S1 |
 | History table | `AWS::DynamoDB::Table` | `tb-useast2-fndtrack-history-org` | On demand, `PK` and `SK`, index `gsi1`, AWS managed KMS key, recovery 35 days, deletion protection, resource policy for the table and its index; retained | S1 |
 | Reception API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-ingest-org` | HTTP API, one route: `POST /v1/reports` | S1 |

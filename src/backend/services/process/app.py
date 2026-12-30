@@ -12,13 +12,12 @@ from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import unquote_plus
 
-from findings_tracker.adapters import history_table, osv, report_store, summary_page
+from findings_tracker.adapters import history_table, osv, report_store
 from findings_tracker.adapters.tools import read_scan
 from findings_tracker.application.process import History, Process, Reports, Result
 from findings_tracker.application.severity import Answers, Severities, Source
-from findings_tracker.application.summary import Overview, Page
 from findings_tracker.config.logs import configure_logging
-from findings_tracker.config.settings import ConfigurationError, private_names_of, registry_of, required
+from findings_tracker.config.settings import ConfigurationError, registry_of, required
 
 App = Callable[[object], None]
 
@@ -81,7 +80,6 @@ def build(
     environ: Mapping[str, str],
     reports: Reports | None = None,
     history: Store | None = None,
-    page: Page | None = None,
     clock: Callable[[], datetime] | None = None,
     source: Source | None = None,
 ) -> App:
@@ -91,7 +89,6 @@ def build(
         bucket = required(environ, "REPORTS_BUCKET")
         table = required(environ, "HISTORY_TABLE")
         registry = registry_of(environ)
-        private_names = private_names_of(environ)
     except ConfigurationError as error:
         variable = error.variable
         log.error("configuration_error", extra={"variable": variable})
@@ -102,11 +99,7 @@ def build(
         return closed
     reports = reports or report_store.S3ReportStore(report_store.create_client(), bucket)
     history = history or history_table.DynamoHistory(history_table.create_client(), table)
-    page = page or summary_page.S3SummaryPage(report_store.create_client(), bucket)
     clock = clock or (lambda: datetime.now(UTC))
-    overview = Overview(registry, history, page, private_names, clock)
     severities = Severities(source or osv.OsvSource(), history, clock, time.monotonic)
-    process = Process(
-        registry, reports, history, read_scan, lambda: secrets.token_hex(16), severities, overview.publish
-    )
+    process = Process(registry, reports, history, read_scan, lambda: secrets.token_hex(16), severities)
     return _app(log, process)
