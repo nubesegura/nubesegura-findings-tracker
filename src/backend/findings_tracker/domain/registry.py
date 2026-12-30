@@ -26,6 +26,8 @@ _ENTRY = Record(
         "repository_id": _ID,
         "visibility": Choice(("public", "private")),
         "name": Text(max_length=100, forbidden=r"[^A-Za-z0-9._-]"),
+        # The one branch that sends: two would open and close the same finding in turns.
+        "branch": Choice(("main", "develop")),
         "workflows": Record({tool.value: _WORKFLOW for tool in Tool}, optional=frozenset(t.value for t in Tool)),
         "epoch": Number(minimum=1, maximum=9999),
         "allow_empty": ListOf(Choice((Tool.CHECKOV.value, Tool.PIP_AUDIT.value))),
@@ -57,6 +59,8 @@ class Repository:
     allow_empty: frozenset[Tool]
     # Only the test sender has it: the last day (UTC) on which it is accepted.
     test_until: date | None
+    # The only branch whose reports are accepted.
+    branch: str
 
     @property
     def private(self) -> bool:
@@ -106,6 +110,7 @@ def _repository(entry: Mapping[str, Any]) -> Repository:
         epoch=entry["epoch"],
         allow_empty=allow_empty,
         test_until=test_until,
+        branch=entry["branch"],
     )
 
 

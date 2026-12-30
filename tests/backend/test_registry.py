@@ -16,6 +16,7 @@ TEST_ENTRY = {
     "repository_id": 42,
     "visibility": "public",
     "name": "example-repository",
+    "branch": "main",
     "workflows": {tool.value: WORKFLOW for tool in Tool},
     "epoch": 1,
     "test": True,
@@ -36,9 +37,11 @@ def test_the_committed_list_has_the_pilots_and_no_test_sender() -> None:
         ("nubesegura-aws-cfn-hooks", False, None, "1506518229"),
         ("nubesegura-findings-honeypot-software", False, None, "1516158196"),
         ("nubesegura-findings-honeypot-infra", False, None, "1516158250"),
+        ("nubesegura-controls-portal", False, None, "1506518280"),
     ]
+    assert [(r.branch, r.epoch) for r in registry.repositories] == [("main", 1)] * 4
     tools = [set(r.workflows) for r in registry.repositories]
-    assert tools == [set(Tool), {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}]
+    assert tools == [set(Tool), {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}, set(Tool)]
     # The removed test sender is refused.
     assert registry.find(registry.repository_owner_id, 1509550041, date(2026, 12, 1)) is None
 
@@ -70,6 +73,10 @@ def test_a_repository_is_found_by_its_numbers_until_the_end_of_its_test() -> Non
         ({"test_until": "2027-02-30"}, "repositories[].test_until"),
         ({"test": False}, "repositories[].test_until"),
         ({"surprise": 1}, "repositories[]"),
+        ({"branch": None}, "repositories[].branch"),
+        ({"branch": "Develop"}, "repositories[].branch"),
+        ({"branch": "refs/heads/main"}, "repositories[].branch"),
+        ({"branch": ["main"]}, "repositories[].branch"),
     ],
 )
 def test_a_wrong_entry_is_refused(change: dict[str, Any], path: str) -> None:

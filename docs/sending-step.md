@@ -7,16 +7,34 @@ checkout of the caller and sends one report. Pin it by full commit SHA.
 
 - Its entry in `config/repositories.json`, with these workflow files: `infra-scan.yml` for Checkov and
   `findings-report.yml` for pip-audit and gitleaks. A tool that the entry does not list is not expected, and the
-  repository then leaves out its job and secret.
+  repository then leaves out its job and secret. The entry also names the one `branch` that sends, `main` or `develop`.
 - The secret `FINDINGS_INGEST_URL`, the address of the reception, given as `env` of the step that calls the action.
   It is a secret and never a variable: public logs print variables.
 - For Checkov, the secret `CHECKOV_RULES_READ_TOKEN`. Only the checkout of the rules gets it, not the action.
 - Job permissions `contents: read` and `id-token: write`, no `environment:`, `continue-on-error: true` and
   `timeout-minutes`.
-- A run of `main` started by `push`, `schedule` or `workflow_dispatch`. Anything else is rejected.
+- A run of the registered branch started by `push`, `schedule` or `workflow_dispatch`. Anything else is rejected, also
+  a run of `main` when the entry says `develop`.
 - A GitHub-hosted Linux x64 runner.
 
 The caller checks out; the action does not. gitleaks needs `fetch-depth: 0`: a shallow clone is a failed scan.
+
+## Sending from `develop`
+
+The examples below are for `main`. A repository registered in `develop` changes, in both workflows:
+
+- the `branches` of `push` to `[develop]` in `findings-report.yml`, and `develop` among those of `infra-scan.yml`;
+- `refs/heads/main` to `refs/heads/develop` in the `if` of both `report` jobs.
+
+Only one branch sends, because a finding that a scan no longer sees is closed: two branches would open and close the
+same finding in turns. The portal therefore says nothing about what is still in `main`.
+
+GitHub runs `schedule` only on the default branch. Where the default branch is `main`, the weekly run does not serve a
+repository registered in `develop`: its `report` jobs are skipped, and only `push` and `workflow_dispatch` on `develop`
+send. `workflow_dispatch` also needs the workflow file, with that trigger, in the default branch; the `infra-scan.yml` of
+the example does not have it.
+
+Whoever can change the registered branch can change what is sent: protect `develop` as you protect `main`.
 
 ## `.github/workflows/findings-report.yml`
 

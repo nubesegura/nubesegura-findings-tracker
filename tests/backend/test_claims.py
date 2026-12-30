@@ -15,10 +15,12 @@ WORKFLOW = ".github/workflows/findings-report.yml"
 
 
 def registry() -> Registry:
-    entry = {"visibility": "public", "name": "sample-repo", "epoch": 2, "workflows": {"gitleaks": WORKFLOW}}
-    private = {"visibility": "private", "epoch": 1, "workflows": {"gitleaks": WORKFLOW}}
+    common = {"branch": "main", "workflows": {"gitleaks": WORKFLOW}}
+    entry = common | {"visibility": "public", "name": "sample-repo", "epoch": 2}
+    private = common | {"visibility": "private", "epoch": 1}
     test = entry | {"test": True, "test_until": "2030-01-15"}
     listed = [entry | {"repository_id": 11}, private | {"repository_id": 22}, test | {"repository_id": 33}]
+    listed.append(entry | {"repository_id": 44, "branch": "develop"})
     return load_registry(json.dumps({"repository_owner_id": 7, "repositories": listed}).encode())
 
 
@@ -37,6 +39,12 @@ def claims(**changes: object) -> dict[str, object]:
         "run_attempt": "1",
     }
     return found | changes
+
+
+def develop_claims(**changes: object) -> dict[str, object]:
+    """The token of a run of `develop` of the repository registered in `develop`."""
+    workflow_ref = f"sample-owner/sample-repo/{WORKFLOW}@refs/heads/develop"
+    return claims(repository_id="44", ref="refs/heads/develop", workflow_ref=workflow_ref) | changes
 
 
 def refusal(found: dict[str, object], tool: object = "gitleaks", today: date = TODAY) -> ClaimCode:
@@ -94,6 +102,37 @@ def test_every_claim_is_required(name: str, value: Any) -> None:
 )
 def test_a_wrong_claim_is_refused(change: dict[str, object], code: ClaimCode) -> None:
     assert refusal(claims(**change)) == code
+
+
+def test_a_repository_registered_in_develop_sends_from_develop() -> None:
+    sender = authorize(develop_claims(), "gitleaks", registry(), TODAY)
+
+    assert (sender.repository.repository_id, sender.repository.branch) == (44, "develop")
+    assert sender.order == ScanOrder(2, 5, 1)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"ref": "refs/heads/main"}, ClaimCode.BAD_REF),
+        ({"ref": "refs/tags/develop", "ref_type": "tag"}, ClaimCode.BAD_REF),
+        ({"ref_type": "tag"}, ClaimCode.BAD_REF),
+        ({"ref": "refs/heads/develop/x"}, ClaimCode.BAD_REF),
+        ({"ref": "refs/heads/Develop"}, ClaimCode.BAD_REF),
+        ({"workflow_ref": f"o/r/{WORKFLOW}@refs/heads/main"}, ClaimCode.BAD_WORKFLOW),
+        ({"workflow_ref": f"o/r/{WORKFLOW}@refs/tags/develop"}, ClaimCode.BAD_WORKFLOW),
+        ({"workflow_ref": f"o/r/{WORKFLOW}@refs/heads/develop/x"}, ClaimCode.BAD_WORKFLOW),
+    ],
+)
+def test_a_repository_registered_in_develop_refuses_any_other_ref(change: dict[str, object], code: ClaimCode) -> None:
+    assert refusal(develop_claims(**change)) == code
+
+
+def test_a_repository_registered_in_main_refuses_develop() -> None:
+    workflow_ref = f"o/r/{WORKFLOW}@refs/heads/develop"
+
+    assert refusal(claims(ref="refs/heads/develop", workflow_ref=workflow_ref)) == ClaimCode.BAD_REF
+    assert refusal(claims(workflow_ref=workflow_ref)) == ClaimCode.BAD_WORKFLOW
 
 
 @pytest.mark.parametrize("tool", [None, "", "checkov", "trivy", "gitleaks,gitleaks"])

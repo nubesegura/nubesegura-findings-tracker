@@ -16,7 +16,6 @@ from enum import StrEnum
 from findings_tracker.domain.registry import Registry, Repository
 from findings_tracker.domain.report import AUDIENCE, ScanOrder, Tool
 
-MAIN_REF = "refs/heads/main"
 ALLOWED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 
 # The widths of `ScanOrder` limit the run number and attempt.
@@ -90,12 +89,13 @@ def authorize(claims: Mapping[str, object], tool_name: object, registry: Registr
     if repository is None:
         raise ClaimError(ClaimCode.NOT_LISTED)
     tool = _registered_tool(repository, tool_name)
-    if (_text(claims, "ref"), _text(claims, "ref_type")) != (MAIN_REF, "branch"):
+    ref = f"refs/heads/{repository.branch}"
+    if (_text(claims, "ref"), _text(claims, "ref_type")) != (ref, "branch"):
         raise ClaimError(ClaimCode.BAD_REF)
     if _text(claims, "event_name") not in ALLOWED_EVENTS:
         raise ClaimError(ClaimCode.BAD_EVENT)
     # "<owner>/<name>/<path>@<ref>": only the path and the ref are compared.
-    if _text(claims, "workflow_ref").split("/", 2)[2:] != [f"{repository.workflows[tool]}@{MAIN_REF}"]:
+    if _text(claims, "workflow_ref").split("/", 2)[2:] != [f"{repository.workflows[tool]}@{ref}"]:
         raise ClaimError(ClaimCode.BAD_WORKFLOW)
     commit = _text(claims, "sha")
     if not _COMMIT.fullmatch(commit):
