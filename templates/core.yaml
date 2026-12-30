@@ -10,21 +10,11 @@ Parameters:
     Description: Address that receives the alarms and the budget notices
     NoEcho: true
     AllowedPattern: "^[^@ ]+@[^@ ]+[.][^@ ]+$"
-  SecOpsRoleSuffix:
-    Type: String
-    Description: Suffix of the IAM role that Identity Center creates for the SecOps permission set in this account
-    NoEcho: true
-    AllowedPattern: "^[0-9a-f]{16}$"
   BreakGlassRoleName:
     Type: String
     Description: Name of the break-glass role of the account baseline
     NoEcho: true
     AllowedPattern: "^[A-Za-z0-9_-]{1,64}$"
-  PrivateRepositoryNames:
-    Type: String
-    Description: JSON object that maps the numeric ID of each private repository to the name that the page shows
-    NoEcho: true
-    AllowedPattern: "^[{].*[}]$"
   MonthlyBudgetUsd:
     Type: Number
     Description: Monthly cost budget of the project, in USD
@@ -303,13 +293,18 @@ Resources:
           - ObjectOwnership: BucketOwnerEnforced
       VersioningConfiguration:
         Status: Enabled
-      # An expired report leaves as an old version one day later. Old versions of the page last one day.
+      # An expired report leaves as an old version one day later.
       LifecycleConfiguration:
         Rules:
           - Id: reports-one-year
             Status: Enabled
             Prefix: reports/
             ExpirationInDays: 365
+          # Empties the retired page of stage 1. It can be removed in a later change.
+          - Id: retired-summary
+            Status: Enabled
+            Prefix: summary/
+            ExpirationInDays: 1
           - Id: old-versions
             Status: Enabled
             NoncurrentVersionExpiration:
@@ -346,13 +341,6 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # SecOps opens the page of stage 1 in the console; its permission set reads no object by itself.
-          - Sid: AllowSecOpsSummary
-            Effect: Allow
-            Principal:
-              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
-            Action: s3:GetObject
-            Resource: !Sub ${ReportsBucket.Arn}/summary/*
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: "*"
@@ -377,7 +365,6 @@ Resources:
                 aws:PrincipalArn:
                   - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
                   - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-report-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
           - Sid: DenyReadReports
             Effect: Deny
@@ -402,7 +389,6 @@ Resources:
             Condition:
               ArnNotEquals:
                 aws:PrincipalArn:
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-reserved/sso.amazonaws.com/${AWS::Region}/AWSReservedSSO_SecOps_${SecOpsRoleSuffix}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
           - Sid: DenyWriteBucket
             Effect: Deny
@@ -415,7 +401,6 @@ Resources:
               ArnNotEquals:
                 aws:PrincipalArn:
                   - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-ingest-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
-                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           - Sid: DenyWriteReports
             Effect: Deny
             Principal: "*"
@@ -434,10 +419,6 @@ Resources:
               - s3:PutObject*
             Resource:
               - !Sub ${ReportsBucket.Arn}/summary/*
-            Condition:
-              ArnNotEquals:
-                aws:PrincipalArn:
-                  - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-process-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           # "Create only": a report is written once, with If-None-Match, so it does not depend on the code alone.
           - Sid: DenyOverwriteReports
             Effect: Deny
@@ -568,12 +549,6 @@ Resources:
                   - s3:GetObject
                 Resource:
                   - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/reports/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
-              - Sid: WriteSummary
-                Effect: Allow
-                Action:
-                  - s3:PutObject
-                Resource:
-                  - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/summary/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
               # No delete: the history is append-only. A transaction needs only the actions of its items.
               - Sid: History
                 Effect: Allow
@@ -662,7 +637,6 @@ Resources:
           REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           REGISTRY_FILE: /opt/repositories.json
           HISTORY_TABLE: !Ref HistoryTable
-          PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
       Tags:
         team-owner: nube-segura
         project-name: nubesegura-findings-tracker

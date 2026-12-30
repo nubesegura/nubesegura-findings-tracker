@@ -97,7 +97,6 @@ jobs:
         env:
           ROLE_ARN: ${{ secrets.ROLE_ARN }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
           SAML_METADATA_URL: ${{ secrets.SAML_METADATA_URL }}
@@ -126,7 +125,6 @@ jobs:
       - name: Create the change sets
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          SECOPS_ROLE_SUFFIX: ${{ secrets.SECOPS_ROLE_SUFFIX }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
           SAML_METADATA_URL: ${{ secrets.SAML_METADATA_URL }}

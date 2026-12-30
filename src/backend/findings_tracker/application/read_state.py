@@ -62,7 +62,7 @@ def _unfinished_as_failed(record: StreamRecord) -> StreamRecord:
 
 
 def _portal_status(repository: Repository, records: Mapping[Stream, StreamRecord], now: datetime) -> RepositoryStatus:
-    """Stricter than the page of stage 1, which says "update in progress" instead."""
+    """A repository with a scan that is half written never reads as free of findings."""
     shown = {stream: _unfinished_as_failed(record) for stream, record in records.items()}
     status = status_of(repository, shown, now)
     # Also for a tool that is no longer expected, whose failure does not count in the state.

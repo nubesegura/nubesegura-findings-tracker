@@ -1,4 +1,4 @@
-"""Local demonstration of stage 1 with fake data: no AWS account and no network.
+"""Local demonstration with fake data: no AWS account and no network.
 
 The samples of `samples/` go through the real code: the reception (`ingest`) with the claims of a test entry, then the
 processing (`process`), over the S3 and DynamoDB that moto keeps in memory. The clock is fixed. It exits with 0 only
@@ -28,17 +28,14 @@ from moto import mock_aws  # noqa: E402
 
 from findings_tracker.adapters.history_table import DynamoHistory  # noqa: E402
 from findings_tracker.adapters.report_store import S3ReportStore  # noqa: E402
-from findings_tracker.adapters.summary_page import (  # noqa: E402
-    PAGE_KEY,
-    REPOSITORY_LABELS,
-    STATUS_LABELS,
-    S3SummaryPage,
-)
+from findings_tracker.application.process import Stream  # noqa: E402
+from findings_tracker.application.read_state import status_of  # noqa: E402
 from findings_tracker.application.severity import Advisory  # noqa: E402
-from findings_tracker.application.summary import Overview, RepositorySummary  # noqa: E402
+from findings_tracker.domain.history import Finding, Status  # noqa: E402
 from findings_tracker.domain.identity import CheckovIdentity  # noqa: E402
 from findings_tracker.domain.registry import load_registry  # noqa: E402
 from findings_tracker.domain.report import AUDIENCE, ScanOrder, Tool, report_key  # noqa: E402
+from findings_tracker.domain.repository_state import RepositoryStatus  # noqa: E402
 from services.ingest.app import build as build_ingest  # noqa: E402
 from services.process.app import build as build_process  # noqa: E402
 
@@ -49,6 +46,7 @@ WORKFLOW = ".github/workflows/reception-test.yml"
 # The finding that the story follows: a Checkov rule on one resource.
 FOLLOWED = "AWS::S3::Bucket.SampleDataBucket"
 GONE = "No longer reported"
+STATUS_LABELS = {Status.OPEN: "Open", Status.REOPENED: "Reopened", Status.SOLVED: GONE}
 # For each step: title, sample, open and reopened findings, no longer reported ones, state of the followed finding.
 STORY = (
     ("A finding appears", "appeared", 6, 0, "Open"),
@@ -111,19 +109,18 @@ def _request(tool: Tool, sample: str, run: int) -> dict[str, Any]:
     }
 
 
-def _check(found: RepositorySummary, opened: int, gone: int, followed: str) -> bool:
+def _check(found: RepositoryStatus, findings: list[Finding], opened: int, gone: int, followed: str) -> bool:
     """Print what the history holds now and compare it with what the step expects."""
-    counts = Counter(STATUS_LABELS[listed.finding.status] for listed in found.findings)
+    counts = Counter(STATUS_LABELS[finding.status] for finding in findings)
     state = [
-        STATUS_LABELS[listed.finding.status]
-        for listed in found.findings
-        if isinstance(listed.finding.identity, CheckovIdentity) and listed.finding.identity.resource == FOLLOWED
+        STATUS_LABELS[finding.status]
+        for finding in findings
+        if isinstance(finding.identity, CheckovIdentity) and finding.identity.resource == FOLLOWED
     ]
     now_open = counts["Open"] + counts["Reopened"]
-    scans = ", ".join(f"{status.tool} {status.state.value}" for status in found.status.tools)
+    scans = ", ".join(f"{status.tool} {status.state.value}" for status in found.tools)
     print(f"  Scans: {scans}")
-    label = REPOSITORY_LABELS[found.status.state]
-    print(f"  demo-web is '{label}': {now_open} open, {counts[GONE]} no longer reported")
+    print(f"  demo-web is '{found.state.value}': {now_open} open, {counts[GONE]} no longer reported")
     print(f"  Followed finding (Checkov, {FOLLOWED}): {', '.join(state) or 'missing'}")
     passed = (now_open, counts[GONE], state) == (opened, gone, [followed])
     print("  OK" if passed else f"  FAILED: expected {opened} open, {gone} no longer reported, {followed}")
@@ -137,11 +134,9 @@ def run_story(folder: Path) -> bool:
         "REPORTS_BUCKET": BUCKET,
         "HISTORY_TABLE": TABLE,
         "REGISTRY_FILE": str(registry_file),
-        "PRIVATE_REPOSITORY_NAMES": "{}",
     }
     s3, table = _create_cloud()
     store, history = S3ReportStore(s3, BUCKET), DynamoHistory(table, TABLE)
-    page = S3SummaryPage(s3, BUCKET)
     now = START
 
     def clock() -> datetime:
@@ -150,8 +145,9 @@ def run_story(folder: Path) -> bool:
     logs = io.StringIO()
     with contextlib.redirect_stdout(logs):
         ingest = build_ingest(environ, store, clock)
-        process = build_process(environ, store, history, page, clock, _NoDatabase())
-    overview = Overview(load_registry(registry_file.read_bytes()), history, page, {}, clock)
+        process = build_process(environ, store, history, clock, _NoDatabase())
+    registry = load_registry(registry_file.read_bytes())
+    followed_repository = next(each for each in registry.repositories if each.repository_id == TEST_ID)
     passed = True
     for run, (title, sample, opened, gone, followed) in enumerate(STORY, start=1):
         now = START + timedelta(weeks=run - 1)
@@ -163,13 +159,10 @@ def run_story(folder: Path) -> bool:
                 key = report_key(f"T{TEST_ID}", tool, ScanOrder(1, run, 1))
                 process({"Records": [{"s3": {"object": {"key": key}}}]})
         print(f"  Sent the '{sample}' samples of the 3 tools: answers {answers}")
-        records = overview.collect(history.records()).repositories
-        found = next(each for each in records if each.repository_id == TEST_ID)
-        passed = _check(found, opened, gone, followed) and answers == [202] * len(Tool) and passed
-
-    text = s3.get_object(Bucket=BUCKET, Key=PAGE_KEY)["Body"].read().decode()
-    (folder / "latest.txt").write_text(text, encoding="utf-8", newline="\n")
-    print(f"\n----- Final page ({PAGE_KEY}), FAKE DATA -----\n{text}----- End of the page -----")
+        status = status_of(followed_repository, history.records(), now)
+        streams = [Stream(followed_repository.stream_key, tool) for tool in Tool]
+        findings = [item.finding for stream in streams for item in history.read(stream).findings]
+        passed = _check(status, findings, opened, gone, followed) and answers == [202] * len(Tool) and passed
     return passed
 
 
@@ -183,7 +176,6 @@ def main() -> int:
     print("Findings tracker, local demonstration. ALL DATA IS FAKE. No AWS account, no network.")
     with mock_aws():
         passed = run_story(folder)
-    print(f"\nThe page is also in {folder / 'latest.txt'}")
     print("Result: every step gave what was expected." if passed else "Result: FAILED, see the steps above.")
     return 0 if passed else 1
 

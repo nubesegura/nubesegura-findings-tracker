@@ -21,7 +21,6 @@ VALUES = {
     "AWS::Region": "us-east-2",
     "AWS::AccountId": ACCOUNT,
     "BreakGlassRoleName": "break-glass",
-    "SecOpsRoleSuffix": "0123456789abcdef",
     "ReportsBucket.Arn": BUCKET,
     "ProcessDeadLetterQueue.Arn": "queue",
 }
@@ -105,8 +104,8 @@ def denied(policy: list[dict[str, Any]], who: str, action: str, resource: str, *
 OBJECT_ACCESS = {
     ("s3:GetObject", "reports"): {"process", "report", "breakglass"},
     ("s3:PutObject", "reports"): {"ingest"},
-    ("s3:GetObject", "summary"): {"secops", "breakglass"},
-    ("s3:PutObject", "summary"): {"process"},
+    ("s3:GetObject", "summary"): {"breakglass"},
+    ("s3:PutObject", "summary"): set(),
     ("s3:DeleteObject", "reports"): set(),
     ("s3:DeleteObject", "summary"): set(),
     ("s3:ReplicateObject", "reports"): set(),
@@ -130,9 +129,7 @@ def test_bucket_refuses_overwrites_plain_http_and_other_paths() -> None:
     assert denied(BUCKET_POLICY, "breakglass", "s3:ListBucket", BUCKET, **{"aws:SecureTransport": "false"})
     assert denied(BUCKET_POLICY, "reader", "s3:GetObject", f"{BUCKET}/other/x")
     allow = [statement for statement in BUCKET_POLICY if statement["Effect"] == "Allow"]
-    assert [(s["Principal"], s["Action"], s["Resource"]) for s in allow] == [
-        ({"AWS": PRINCIPALS["secops"]}, "s3:GetObject", f"{BUCKET}/summary/*")
-    ]
+    assert not allow
 
 
 READS = {"process", "state", "findings", "report", "breakglass"}
@@ -196,7 +193,6 @@ def test_roles_are_bounded_and_least_privilege() -> None:
         "dynamodb:PutItem",
         "dynamodb:Query",
         "s3:GetObject",
-        "s3:PutObject",
         "sqs:SendMessage",
     ]
 
@@ -210,8 +206,12 @@ def test_data_is_retained() -> None:
     assert table["PointInTimeRecoverySpecification"]["RecoveryPeriodInDays"] == 35
 
     rules = RESOURCES["ReportsBucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
-    assert [(r.get("Prefix"), r.get("ExpirationInDays")) for r in rules] == [("reports/", 365), (None, None)]
-    assert rules[1]["NoncurrentVersionExpiration"]["NoncurrentDays"] == 1
+    assert [(r.get("Prefix"), r.get("ExpirationInDays")) for r in rules] == [
+        ("reports/", 365),
+        ("summary/", 1),
+        (None, None),
+    ]
+    assert rules[2]["NoncurrentVersionExpiration"]["NoncurrentDays"] == 1
     logs = [r["Properties"] for r in RESOURCES.values() if r["Type"] == "AWS::Logs::LogGroup"]
     assert [group["RetentionInDays"] for group in logs] == [90, 90, 90]
 
@@ -227,7 +227,7 @@ def test_limits() -> None:
 
 def test_private_values_and_outputs() -> None:
     parameters = TEMPLATE["Parameters"]
-    private = {"AlertEmail", "SecOpsRoleSuffix", "BreakGlassRoleName", "PrivateRepositoryNames"}
+    private = {"AlertEmail", "BreakGlassRoleName"}
     assert all(parameters[name]["NoEcho"] and "Default" not in parameters[name] for name in private)
     # The same file holds the public values of the portal and edge stacks.
     assert set(parameters) - private <= set(json.loads((ROOT / "parameters" / "org.json").read_text()))
@@ -265,7 +265,6 @@ def test_reception_failures_and_the_reach_of_the_roles() -> None:
     assert reach == {
         ("IngestRole", "CreateReports"): [f"{BUCKET}/reports/*"],
         ("ProcessRole", "ReadReports"): [f"{BUCKET}/reports/*"],
-        ("ProcessRole", "WriteSummary"): [f"{BUCKET}/summary/*"],
         ("ProcessRole", "History"): [TABLE, f"{TABLE}/index/*"],
         ("ProcessRole", "FailureQueue"): ["queue"],
     }

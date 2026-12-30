@@ -23,7 +23,6 @@ repository names into an issue, a pull request or a log.
    |---|---|
    | `ROLE_ARN` | ARN of the deploy role of the accounts baseline in Security |
    | `ALERT_EMAIL` | Mailbox of the alarms and budget notices |
-   | `SECOPS_ROLE_SUFFIX` | Last part of the name of the `AWSReservedSSO_SecOps_...` role (16 hex characters) |
    | `BREAK_GLASS_ROLE_NAME` | Name of the break-glass role of the baseline |
    | `PRIVATE_REPOSITORY_NAMES` | JSON object, numeric repository ID to name: `{"<id>":"<name>"}`, or `{}` |
 

@@ -5,7 +5,7 @@
 # logical IDs, resource types, actions, states and kinds of error are shown.
 set -euo pipefail
 readonly REGION=us-east-2 STACKS=(core portal edge)
-readonly SECRETS=(ROLE_ARN ALERT_EMAIL SECOPS_ROLE_SUFFIX BREAK_GLASS_ROLE_NAME PRIVATE_REPOSITORY_NAMES)
+readonly SECRETS=(ROLE_ARN ALERT_EMAIL BREAK_GLASS_ROLE_NAME PRIVATE_REPOSITORY_NAMES)
 # The portal and edge stacks are left out while none of these exists: the SAML application comes first.
 readonly PORTAL_SECRETS=(SAML_METADATA_URL IDENTITY_STORE_ID SECOPS_GROUP_ID INSTANCE_KEY_ARN)
 # The stack that config, cfn and report work on.
@@ -160,8 +160,7 @@ parameters() {
   declared="$(awk '/^[A-Za-z]/ {inside = /^Parameters:/} inside && /^  [A-Za-z0-9]+:/ {sub(":.*", ""); print $1}' \
     "templates/$STACK.yaml" | jq -R . | jq -s .)"
   jq --argjson declared "$declared" '
-    (. + ({AlertEmail: $ENV.ALERT_EMAIL, SecOpsRoleSuffix: $ENV.SECOPS_ROLE_SUFFIX,
-        BreakGlassRoleName: $ENV.BREAK_GLASS_ROLE_NAME, PrivateRepositoryNames: $ENV.PRIVATE_REPOSITORY_NAMES,
+    (. + ({AlertEmail: $ENV.ALERT_EMAIL, BreakGlassRoleName: $ENV.BREAK_GLASS_ROLE_NAME, PrivateRepositoryNames: $ENV.PRIVATE_REPOSITORY_NAMES,
         SamlMetadataUrl: $ENV.SAML_METADATA_URL, IdentityStoreId: $ENV.IDENTITY_STORE_ID,
         SecOpsGroupId: $ENV.SECOPS_GROUP_ID, InstanceKeyArn: $ENV.INSTANCE_KEY_ARN,
         DistributionId: $ENV.DISTRIBUTION_ID} | with_entries(select((.value // "") != "")))

@@ -209,11 +209,10 @@ class Process:
         read_scan: ReadScan,
         new_id: Callable[[], str],
         severities: Severities,
-        publish: Callable[[], None] = lambda: None,
         older_identities: Mapping[int, ReadScan] = MappingProxyType({}),
     ) -> None:
-        """`publish` runs after each handled report, repeated ones included (design 6). `older_identities` reads a
-        report with each earlier version of the identities that some stream may still have."""
+        """`older_identities` reads a report with each earlier version of the identities that some stream may still
+        have."""
         self._older = older_identities
         self._severities = severities
         self._registry = registry
@@ -221,7 +220,6 @@ class Process:
         self._history = history
         self._read_scan = read_scan
         self._new_id = new_id
-        self._publish = publish
 
     def __call__(self, key: str) -> Result:
         parsed = parse_report_key(key)
@@ -230,7 +228,6 @@ class Process:
         repository_key, tool, order = parsed
         round_ = self._severities.start()
         result = self._handle(Stream(repository_key, tool), order, round_)
-        self._publish()
         # Any report asks for the vulnerabilities still pending, once its own history is stored (design 5).
         round_.ask_pending()
         return replace(result, unanswered=round_.unanswered, errors=tuple(sorted(round_.errors)))

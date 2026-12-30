@@ -16,7 +16,6 @@ ACCOUNT = "1" * 12
 SECRETS = {
     "ROLE_ARN": f"arn:aws:iam::{ACCOUNT}:role/deploy",
     "ALERT_EMAIL": "owner@example.com",
-    "SECOPS_ROLE_SUFFIX": "0123456789abcdef",
     "BREAK_GLASS_ROLE_NAME": "hidden-break-glass",
     "PRIVATE_REPOSITORY_NAMES": '{"1":"hidden-repository"}',
     "SAML_METADATA_URL": "https://example.com/metadata",
@@ -139,7 +138,7 @@ def test_the_mask_hides_every_private_value(tmp_path: Path) -> None:
 
     masked = {line.removeprefix("::add-mask::") for line in shown.splitlines()}
     assert code == 0
-    assert {ACCOUNT, "hidden-repository", "hidden-break-glass", "0123456789abcdef", "owner@example.com"} <= masked
+    assert {ACCOUNT, "hidden-repository", "hidden-break-glass", "owner@example.com"} <= masked
     portal = ("SAML_METADATA_URL", "IDENTITY_STORE_ID", "SECOPS_GROUP_ID", "INSTANCE_KEY_ARN")
     assert {SECRETS[name] for name in portal} <= masked
     assert_nothing_private(shown)
