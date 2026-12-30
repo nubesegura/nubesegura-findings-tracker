@@ -38,6 +38,7 @@ LIST = {
             "repository_id": 11,
             "visibility": "public",
             "name": "sample-repo",
+            "branch": "main",
             "epoch": 1,
             "workflows": {"gitleaks": WORKFLOW},
         }

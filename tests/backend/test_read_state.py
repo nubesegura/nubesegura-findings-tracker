@@ -25,7 +25,7 @@ TABLE = "sample-history"
 
 def repository(repository_id: int, name: str | None) -> Repository:
     workflows = {tool: ".github/workflows/sample.yml" for tool in (Tool.CHECKOV, Tool.GITLEAKS)}
-    return Repository(repository_id, name, workflows, 1, frozenset(), None)
+    return Repository(repository_id, name, workflows, 1, frozenset(), None, "main")
 
 
 REGISTRY = Registry(1, (repository(1, "clean"), repository(2, "silent"), repository(3, "broken"), repository(4, None)))

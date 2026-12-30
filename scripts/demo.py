@@ -67,7 +67,7 @@ class _NoDatabase:
 def _registry() -> dict[str, Any]:
     """An invented list: the test entry that sends, one repository that never sends and a private one."""
     workflows = {tool.value: WORKFLOW for tool in Tool}
-    entry = {"visibility": "public", "workflows": workflows, "epoch": 1}
+    entry = {"visibility": "public", "branch": "main", "workflows": workflows, "epoch": 1}
     test = {"repository_id": TEST_ID, "name": "demo-web", "test": True, "test_until": "2030-12-31"}
     quiet = {"repository_id": 900002, "name": "demo-tools"}
     private = {"repository_id": 900003, "visibility": "private"}

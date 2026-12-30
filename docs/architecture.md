@@ -6,8 +6,8 @@ The findings tracker receives the security scan reports of the repositories, kee
 
 ## How it works
 
-1. A job in each repository runs a complete scan of `main` and keeps only a list of allowed fields. It also says what it looked at.
-2. It sends the report with the OIDC token of GitHub Actions. API Gateway verifies the token; the reception function checks the repository, the branch, the event and the content.
+1. A job in each repository runs a complete scan of the branch registered for it (`main` or `develop`) and keeps only a list of allowed fields. It also says what it looked at.
+2. It sends the report with the OIDC token of GitHub Actions. API Gateway verifies the token; the reception function checks the repository, its registered branch, the event and the content.
 3. The report is stored in a private bucket. That starts the processing function.
 4. The processing function compares the report with the open findings and records what appeared, what was solved and what came back. A finding closes only if the scan evaluated it and did not find it.
 5. A website on CloudFront. The user signs in with IAM Identity Center through Cognito, and each function reads the groups of the user live before it answers.
