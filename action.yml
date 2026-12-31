@@ -1,9 +1,11 @@
 # The sending step: one scan of the repository of the caller, and its report. Contract: docs/sending-step.md.
+# `mode: check` compares the scan with the exceptions of the portal instead of sending it, and can stop the job;
+# `mode: ask` only reads them, for the job of Checkov that must not have the token of the rules.
 # The caller checks out the code (and, for Checkov, the rules) and gives FINDINGS_INGEST_URL as `env` of this step.
 # A tool that cannot be installed or does not end is sent as a failed scan. If Python itself cannot be set up, the
 # step fails and nothing is sent.
 name: findings-report
-description: Runs one of Checkov, pip-audit or gitleaks and sends its report to the findings tracker.
+description: Runs one of Checkov, pip-audit or gitleaks and sends its report to the findings tracker, or checks it.
 
 inputs:
   tool:
@@ -21,6 +23,20 @@ inputs:
   environment:
     description: Checkov only. Rule set
     default: prod
+  mode:
+    description: send; check (stops with open findings, 1, or an incomplete scan, 2); or ask (only the exceptions)
+    default: send
+  exceptions:
+    description: files, or api so that `send` ignores the exclusion files of the repository and sends everything
+    default: files
+  answer:
+    description: Checkov with `check` only. The output `exceptions` of the job that used `ask`
+    default: ""
+
+outputs:
+  exceptions:
+    description: With `ask`, the exceptions of this repository for one tool, as JSON
+    value: ${{ steps.scan.outputs.exceptions }}
 
 runs:
   using: composite
@@ -34,6 +50,7 @@ runs:
         FINDINGS_INGEST_URL: ""
 
     - name: Scan and send
+      id: scan
       shell: bash
       env:
         ACTION_ROOT: ${{ github.action_path }}
@@ -43,16 +60,32 @@ runs:
         RULES: ${{ inputs.rules }}
         FOLDERS: ${{ inputs.folders }}
         ENVIRONMENT: ${{ inputs.environment }}
+        MODE: ${{ inputs.mode }}
+        EXCEPTIONS: ${{ inputs.exceptions }}
+        ANSWER: ${{ inputs.answer }}
         # For the whole scan and its sending; `timeout-minutes` does not exist in the steps of a composite action.
         LIMIT_SECONDS: "1200"
       run: |
         # Only the program that sends gets the address and the token: what installs the tools does not need them.
         export -n FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
-        not_sent() { echo "::warning::The findings report was not sent."; exit 0; }
+        if [[ ! $MODE =~ ^(send|check|ask)$ || ! $EXCEPTIONS =~ ^(files|api)$ ]]; then
+          echo "::error::Unknown mode or exceptions."
+          exit 2
+        fi
+        not_sent() {
+          if [[ $MODE == check ]]; then echo "::error::The check did not run."; exit 2; fi
+          if [[ $MODE == ask ]]; then echo "::warning::The exceptions could not be read."; exit 0; fi
+          echo "::warning::The findings report was not sent."
+          exit 0
+        }
         work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/findings.XXXXXX")" || not_sent
         trap 'rm -rf "$work"' EXIT
         python="$SETUP_PYTHON"
-        arguments=("$TOOL" --repository "$REPOSITORY")
+        arguments=("$TOOL" "--mode=$MODE" "--exceptions=$EXCEPTIONS" --repository "$REPOSITORY")
+        if [[ -n $ANSWER ]]; then
+          printf '%s' "$ANSWER" > "$work/answer.json" || not_sent
+          arguments+=(--answer "$work/answer.json")
+        fi
 
         # A tool that is not installed here is not given to the program, which then sends the scan as failed.
         # `-I` keeps the working folder, the checkout of the caller, and `PYTHON*` out of every Python here.
@@ -73,7 +106,10 @@ runs:
             tar -xzf "$work/gitleaks.tar.gz" -C "$work" gitleaks
         }
 
-        case $TOOL in
+        # Asking needs no tool.
+        installed=$TOOL
+        if [[ $MODE == ask ]]; then installed=; fi
+        case $installed in
           checkov)
             if install_packages; then
               python="$work/venv/bin/python"
@@ -96,10 +132,21 @@ runs:
             ;;
         esac
 
-        export FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        # A check of Checkov has the rules on disk: it gets no token, its answer comes from another job.
+        if [[ $MODE != check || $TOOL != checkov ]]; then
+          export FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        fi
         status=0
         timeout --kill-after=30 "$LIMIT_SECONDS" "$python" -I "$ACTION_ROOT/sender/main.py" "${arguments[@]}" || status=$?
-        if ((status == 124 || status == 137)); then
+        if [[ $MODE == check ]]; then
+          if ((status == 124 || status == 137)); then echo "::error::The $TOOL scan did not end in time."; fi
+          # 0 and 1 come from the comparison; anything else is not a pass.
+          if ((status > 2)); then status=2; fi
+          exit "$status"
+        fi
+        if [[ $MODE == ask ]]; then
+          if ((status != 0)); then not_sent; fi
+        elif ((status == 124 || status == 137)); then
           echo "::warning::The $TOOL scan did not end in time."
           "$SETUP_PYTHON" -I -c 'import sys
         sys.path.insert(0, sys.argv[1])

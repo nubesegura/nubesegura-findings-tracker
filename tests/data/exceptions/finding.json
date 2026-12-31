@@ -1,0 +1,53 @@
+{
+  "finding_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "repository_id": 1516158196,
+  "repository": "demo-web",
+  "tool": "pip-audit",
+  "rule": "SAMPLE-2030-0001",
+  "rule_name": null,
+  "severity": "high",
+  "state": "accepted",
+  "file": "requirements.txt",
+  "line": null,
+  "resource": null,
+  "package": "samplelib",
+  "versions": [
+    "1.0.0"
+  ],
+  "fix_versions": [],
+  "check_status": null,
+  "days_open": 20,
+  "overdue": false,
+  "opened_at": "2030-01-01T08:00:00+00:00",
+  "open_since": "2030-01-01T08:00:00+00:00",
+  "solved_at": null,
+  "cover": {
+    "id": "11111111111111111111111111111111",
+    "type": "software",
+    "until": "2030-02-15"
+  },
+  "days_left": 25,
+  "identifiers": [
+    "SAMPLE-2030-0001"
+  ],
+  "opened_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "solved_commit": null,
+  "last_seen": "2030-01-21T12:00:00+00:00",
+  "count": 1,
+  "history": [
+    {
+      "type": "opened",
+      "at": "2030-01-01T08:00:00+00:00",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tool_version": "1.0",
+      "until": null
+    },
+    {
+      "type": "accepted",
+      "at": "2030-01-06T09:00:00+00:00",
+      "commit": null,
+      "tool_version": null,
+      "until": "2030-02-15"
+    }
+  ]
+}

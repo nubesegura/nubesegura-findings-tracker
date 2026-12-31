@@ -1,0 +1,31 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 1,
+  "findings": [
+    {
+      "finding_id": "cccccccccccccccccccccccccccccccc",
+      "repository_id": 1516158250,
+      "repository": "demo-tools",
+      "tool": "checkov",
+      "rule": "SC-AWS-S3-001",
+      "rule_name": null,
+      "severity": "critical",
+      "state": "open",
+      "file": "template.yaml",
+      "line": 3,
+      "resource": "AWS::S3::Bucket.Data",
+      "package": null,
+      "versions": [],
+      "fix_versions": [],
+      "check_status": null,
+      "days_open": 10,
+      "overdue": true,
+      "opened_at": "2030-01-11T08:00:00+00:00",
+      "open_since": "2030-01-11T08:00:00+00:00",
+      "solved_at": null,
+      "cover": null,
+      "days_left": -3
+    }
+  ],
+  "next": null
+}

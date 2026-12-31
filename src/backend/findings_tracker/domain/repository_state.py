@@ -20,6 +20,8 @@ class RepositoryState(StrEnum):
     WITH_FINDINGS = "with_findings"
     SCAN_FAILED = "scan_failed"
     NOT_SCANNED = "not_scanned"
+    # Every active finding is covered by an exception or a mark.
+    NO_OPEN_FINDINGS = "no_open_findings"
     NO_FINDINGS = "no_findings"
 
 
@@ -66,7 +68,7 @@ def _tool_status(tool: Tool, history: ToolHistory, now: datetime) -> ToolStatus:
 
 
 def repository_status(
-    expected: frozenset[Tool], histories: Mapping[Tool, ToolHistory], now: datetime
+    expected: frozenset[Tool], histories: Mapping[Tool, ToolHistory], now: datetime, *, covered: bool = False
 ) -> RepositoryStatus:
     """The first state that applies (A9). A tool that is no longer expected still counts its open findings."""
     shown = [tool for tool in Tool if tool in expected or tool in histories]
@@ -82,7 +84,7 @@ def repository_status(
     elif ToolState.NOT_SCANNED in states:
         state = RepositoryState.NOT_SCANNED
     else:
-        state = RepositoryState.NO_FINDINGS
+        state = RepositoryState.NO_OPEN_FINDINGS if covered else RepositoryState.NO_FINDINGS
     return RepositoryStatus(state, totals, tools)
 
 

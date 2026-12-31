@@ -1,6 +1,5 @@
 """The composition of the function of `GET /api/scans/{repository_id}/{tool}/{order}/report`."""
 
-import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
@@ -42,8 +41,7 @@ def build(
     scans = scans or findings_reader.FindingsReader(state_reader.create_client(), table)
     reports = reports or report_store.S3ReportStore(report_store.create_client(), bucket)
     read = ReadReport(registry, scans, reports, clock or (lambda: datetime.now(UTC)))
-    # Wall clock: a monotonic one may stand still while the execution environment is frozen.
-    authorizer = Authorizer(directory, group_id, time.time)
+    authorizer = Authorizer(directory, group_id)
 
     def download(event: object, about: dict[str, object]) -> Download:
         repository_id, tool, order = report_path(event)

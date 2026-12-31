@@ -20,7 +20,10 @@ void main() {
 
     expect(
       state.repositories.map((RepositoryStatus r) => r.state),
-      RepositoryState.values,
+      // The samples have no covered findings.
+      RepositoryState.values.where(
+        (RepositoryState s) => s != RepositoryState.noOpenFindings,
+      ),
     );
     final RepositoryStatus web = state.repositories.first;
     expect(web.id, 900001);

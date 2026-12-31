@@ -27,7 +27,13 @@ def stub(path: Path, script: str) -> Path:
 
 
 def run_action(
-    tmp_path: Path, tool: str, *, root: Path = ROOT, cwd: Path | None = None, variables: dict[str, str] | None = None
+    tmp_path: Path,
+    tool: str,
+    *,
+    root: Path = ROOT,
+    cwd: Path | None = None,
+    variables: dict[str, str] | None = None,
+    code: int = 0,
 ) -> str:
     """Everything the step prints. `curl` is a stub that downloads something else than the pinned file."""
     stubs = tmp_path / "stubs"
@@ -51,10 +57,13 @@ def run_action(
         "FOLDERS": "templates",
         "ENVIRONMENT": "prod",
         "LIMIT_SECONDS": "600",
+        "MODE": "send",
+        "EXCEPTIONS": "files",
+        "ANSWER": "",
     } | (variables or {})
     command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", STEPS[-1]["run"]]
     done = subprocess.run(command, env=environment, cwd=cwd, capture_output=True, text=True, timeout=100, check=False)  # noqa: S603 - the script of this repository
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == code, done.stderr
     assert not list(tmp_path.glob("findings.*"))
     return done.stdout + done.stderr
 
@@ -149,6 +158,41 @@ def test_a_scan_over_its_time_is_sent_as_failed(tmp_path: Path) -> None:
     # The mark was built and given to the client, which has no address here.
     assert "The findings report was not sent." in output
     assert "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    ("variables", "said"),
+    [
+        ({"MODE": "check"}, "The gitleaks scan failed (setup_failed)."),
+        ({"MODE": "check", "LIMIT_SECONDS": "0.01"}, "The gitleaks scan did not end in time."),
+        ({"MODE": "chek"}, "::error::Unknown mode or exceptions."),
+        ({"EXCEPTIONS": "none"}, "::error::Unknown mode or exceptions."),
+    ],
+)
+def test_a_check_or_a_wrong_input_that_cannot_run_is_never_a_pass(
+    tmp_path: Path, variables: dict[str, str], said: str
+) -> None:
+    output = run_action(tmp_path, "gitleaks", variables=variables, code=2)
+    assert said in output and "findings report" not in output
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_exit_of_a_comparison_is_the_exit_of_the_step(tmp_path: Path, code: int) -> None:
+    python = stub(
+        tmp_path / "python", f'case "$*" in *sender/main.py*) exit {code};; esac\nexec "{sys.executable}" "$@"'
+    )
+    run_action(tmp_path, "gitleaks", variables={"SETUP_PYTHON": str(python), "MODE": "check"}, code=code)
+
+
+def test_the_rules_of_checkov_are_never_next_to_the_token(tmp_path: Path) -> None:
+    python = stub(
+        tmp_path / "python",
+        f'case "$*" in *sender/main.py*) env > "{tmp_path}/main-env"; exit 0;; esac\nexec "{sys.executable}" "$@"',
+    )
+    token = {"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fake", "FINDINGS_INGEST_URL": "https://reception.invalid/v1/reports"}
+    variables = {"SETUP_PYTHON": str(python), "MODE": "check"} | token
+    run_action(tmp_path, "checkov", root=action_with_another_hash(tmp_path, "checkov"), variables=variables)
+    assert not [name for name in token if f"{name}=" in (tmp_path / "main-env").read_text()]
 
 
 def test_the_actions_it_uses_are_pinned_by_commit() -> None:

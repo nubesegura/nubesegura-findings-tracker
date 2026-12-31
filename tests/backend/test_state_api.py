@@ -12,13 +12,13 @@ import pytest
 
 from findings_tracker.adapters.http_api import App
 from findings_tracker.application.authorize import (
-    CACHE_SECONDS,
-    Authorizer,
     DirectoryUser,
     IdentityUnavailableError,
 )
 from findings_tracker.application.process import Stream, StreamRecord
+from findings_tracker.application.read_findings import Listed
 from findings_tracker.application.receive import StoreUnavailableError
+from findings_tracker.domain.exception_record import ExceptionRecord
 from services.state.app import build
 
 ROOT = Path(__file__).parents[2]
@@ -28,6 +28,7 @@ ENVIRON = {
     "SECOPS_GROUP_ID": SECOPS,
     "CLIENT_ID": CLIENT,
     "HISTORY_TABLE": "sample-history",
+    "EXCEPTIONS_TABLE": "sample-exceptions",
     "REGISTRY_FILE": str(ROOT / "tests/data/repositories.json"),
     "PRIVATE_REPOSITORY_NAMES": "{}",
 }
@@ -61,6 +62,14 @@ class Records:
             raise self.error
         return {}
 
+    def active(self) -> Sequence[Listed]:
+        return []
+
+
+class NoExceptions:
+    def all(self) -> Sequence[ExceptionRecord]:
+        return []
+
 
 def member(**changes: Any) -> DirectoryUser:
     return replace(DirectoryUser("sample", True, True), **changes)
@@ -72,7 +81,7 @@ def request(claims: Mapping[str, str] | None = CLAIMS) -> dict[str, Any]:
 
 
 def app(directory: Directory, records: Records | None = None) -> App:
-    return build(ENVIRON, directory, records or Records(), lambda: datetime(2030, 1, 1, tzinfo=UTC))
+    return build(ENVIRON, directory, records or Records(), lambda: datetime(2030, 1, 1, tzinfo=UTC), NoExceptions())
 
 
 def logged(capsys: pytest.CaptureFixture[str]) -> Sequence[dict[str, Any]]:
@@ -159,35 +168,14 @@ def test_a_failure_gives_no_data(
     assert "a-private-name" not in capsys.readouterr().out
 
 
-def test_the_decision_lasts_five_minutes_and_a_failure_is_not_kept() -> None:
-    now = [1000.0]
-    directory = Directory(fails=True)
-    authorizer = Authorizer(directory, SECOPS, lambda: now[0], max_entries=1)
-    with pytest.raises(IdentityUnavailableError):
-        authorizer.allows("sample")
-    directory.fails, directory.user = False, member()
-    assert authorizer.allows("sample")
-
-    directory.user = member(member=False)
-    now[0] += CACHE_SECONDS - 1
-    assert authorizer.allows("sample")
-    now[0] += 1
-    assert not authorizer.allows("sample")
-    assert not authorizer.allows("another")
-    assert not authorizer.allows("sample")
-    assert directory.lookups == 5
-
-
-def test_a_clock_that_goes_back_does_not_make_the_decision_longer() -> None:
-    now = [1000.0]
+def test_a_user_removed_from_the_group_is_refused_on_the_next_call() -> None:
     directory = Directory(member())
-    authorizer = Authorizer(directory, SECOPS, lambda: now[0])
-    assert authorizer.allows("sample")
+    portal = app(directory)
+    assert portal(request())["statusCode"] == 200
 
     directory.user = member(member=False)
-    now[0] -= 1
 
-    assert not authorizer.allows("sample")
+    assert (portal(request())["statusCode"], directory.lookups) == (403, 2)
 
 
 def test_a_wrong_configuration_answers_503_and_nothing_else(capsys: pytest.CaptureFixture[str]) -> None:

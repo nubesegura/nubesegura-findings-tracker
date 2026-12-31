@@ -3,19 +3,15 @@
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from findings_tracker.adapters import state_reader
 from findings_tracker.adapters.history_table import DynamoHistory, read_event, read_finding, read_scan_record
 from findings_tracker.application.process import Stream, StreamRecord
 from findings_tracker.application.read_findings import History, Listed, ReceivedScan
 from findings_tracker.domain.history import ScanRecord
-from findings_tracker.domain.report import ScanOrder, Tool
+from findings_tracker.domain.report import ScanOrder
 
 # A change of identity leaves one mark; more than a few in a row is not a history that can be followed.
 MAX_MOVES = 10
-
-
-def _stream(partition: str) -> Stream:
-    _, repository_key, tool = partition.split("#")
-    return Stream(repository_key, Tool(tool))
 
 
 class FindingsReader:
@@ -26,9 +22,7 @@ class FindingsReader:
         return self._history.records()
 
     def listed(self, *, solved: bool) -> Iterator[Listed]:
-        for values in self._history.indexed("SOLVED" if solved else "ACTIVE"):
-            stream = _stream(values["PK"])
-            yield Listed(values["G1SK"], stream, read_finding(stream.tool, values))
+        return state_reader.listed(self._history, solved=solved)
 
     def history(self, finding_id: str) -> History | None:
         events = list(self._history.event_items(finding_id))
@@ -42,7 +36,7 @@ class FindingsReader:
             item = self._history.item(partition, item["replaced_by"])
         if item is None or "replaced_by" in item:
             return None
-        stream = _stream(partition)
+        stream = state_reader.stream_of(partition)
         finding = read_finding(stream.tool, item)
         # Two findings can become one: the history is that of all of them, from any of their addresses.
         others = {finding.finding_id}
@@ -66,7 +60,7 @@ class FindingsReader:
 
     def received(self, before: str | None) -> Iterator[ReceivedScan]:
         for values in self._history.indexed("SCAN", before):
-            yield ReceivedScan(values["G1SK"], _stream(values["PK"]), read_scan_record(values))
+            yield ReceivedScan(values["G1SK"], state_reader.stream_of(values["PK"]), read_scan_record(values))
 
     def scan(self, stream: Stream, order: ScanOrder) -> ScanRecord | None:
         values = self._history.item(f"S#{stream.repository_key}#{stream.tool}", f"R#{order}")

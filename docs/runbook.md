@@ -1,11 +1,11 @@
-# Runbook - Findings Tracker (stages 1 to 3)
+# Runbook - Findings Tracker (stages 1 to 3 and exceptions)
 
 Security account. Operator actions use the `CloudOps` role.
 
 | Stack | Region | Content |
 |---|---|---|
-| `stk-useast2-fndtrack-core-org` | us-east-2 | History, reports, reception, processing, alerts, budget |
-| `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state`, `findings`, `report` and `cutoff` functions |
+| `stk-useast2-fndtrack-core-org` | us-east-2 | History, exceptions, reports, reception, the API of the pipelines, processing, alerts, budget |
+| `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state`, `findings`, `report`, `exceptions` and `cutoff` functions |
 | `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff`; certificate of the site |
 
 The repository is public: never paste account IDs, ARNs, bucket names, email addresses, role names or private
@@ -156,7 +156,8 @@ The run stops, and nothing is executed, on:
 - a deletion, or a possible replacement, of the table, a bucket, a bucket policy, the user pool or its client, the
   distribution, an API or its domain name. Reverting the templates of the own address removes a domain name: go back by
   stage instead;
-- a deletion of an audit log group (reception, its access log, portal access log, `state`, `findings`, `report`);
+- a deletion of an audit log group (reception, its access log, portal access log, `state`, `findings`, `report`,
+  `exceptions`, `pipeline`);
 - a change set with no changes listed, or one that cannot be read.
 
 A possible replacement that only comes from a value of another resource (usual for the permissions of a function when
@@ -195,7 +196,7 @@ hand; nothing here is automatic.
    creation.
 5. Fix the cause and run `deploy` again.
 
-**What `Retain` leaves.** The table, both buckets, their two policies and the two audit log groups use
+**What `Retain` leaves.** The tables, both buckets, their two policies and the audit log groups use
 `RetainExceptOnCreate`: a failed first creation removes them (except the protected table, above), and they are kept
 when a working stack is deleted. Their names are fixed, so one that is left behind makes the next creation fail with
 "already exists". If it holds data, never delete it: import it.
@@ -203,18 +204,19 @@ when a working stack is deleted. Their names are fixed, so one that is left behi
 #### Import after the stack was deleted
 
 1. Make a copy of `templates/core.yaml`, outside the repository, with only the parameters and these resources:
-   `HistoryTable`, `AccessLogBucket`, `AccessLogBucketPolicy`, `ReportsBucket`, `ReportsBucketPolicy`,
-   `IngestLogGroup` and `IngestAccessLogGroup`, without `Transform`. From `ReportsBucket` remove `DependsOn` and
-   `NotificationConfiguration`, and remove the outputs.
-2. Create a change set of type `IMPORT` for `stk-useast2-fndtrack-core-org` with the identifiers: table name, the two
-   bucket names (also for their policies) and the two log group names. Read it and execute it.
+   `HistoryTable`, `ExceptionsTable`, `AccessLogBucket`, `AccessLogBucketPolicy`, `ReportsBucket`,
+   `ReportsBucketPolicy`, `IngestLogGroup`, `IngestAccessLogGroup` and `PipelineLogGroup`, without `Transform`. From
+   `ReportsBucket` and `ExceptionsTable` remove `DependsOn`, from `ReportsBucket` also `NotificationConfiguration`,
+   and remove the outputs.
+2. Create a change set of type `IMPORT` for `stk-useast2-fndtrack-core-org` with the identifiers: the two table names,
+   the two bucket names (also for their policies) and the three log group names. Read it and execute it.
 3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
 
 **Before the edge stack is deleted**, take the site back to the stage `prepare` ("Own address"): CloudFront holds its
 certificate until then. A rebuild also starts in `prepare`.
 
 **Portal stack deleted.** The user pool and the log groups `lg-useast2-fndtrack-portal-access-org` and
-`/aws/lambda/fnc-useast2-fndtrack-{state,findings,report}-org` stay. Delete the edge stack first. Then either import
+`/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,exceptions}-org` stay. Delete the edge stack first. Then either import
 those resources (as above, with `templates/portal.yaml`), or delete them (the login domain before the pool) before the next creation.
 A new pool or distribution means step 8 again.
 
@@ -349,9 +351,101 @@ For an error of rules found later there is a rebuild (`scripts/rebuild.py`), whi
 a new table. A rebuild also fills the finding count of older scans whose report still exists. The creation, the policy and the permissions of that table are not defined yet, so **it must not be used on
 AWS**. For a loss or a bad write use the recovery above.
 
+## Exceptions
+
+`SecOps` manages the exceptions of Checkov and software findings in the portal, and the marks "false positive" and
+"revoked". An exception has a last day, at most 180 days ahead; a mark has none. A change sends the email "Findings
+tracker: exceptions changed", which names nothing: open the portal. Nothing deletes a record: "withdraw" and "undo" end it.
+
+### Read the audit of an exception
+
+In the portal, open the exception: its page lists each operation with who, when, before, after and the result. Records
+are kept 365 days.
+
+An operation that created nothing (a refused registration) has no page. With the break-glass role:
+
+```bash
+aws s3 ls s3://bckt-useast2-fndtrack-reports-<account-id>-org/audit/ --recursive --profile <profile>
+aws s3 cp s3://bckt-useast2-fndtrack-reports-<account-id>-org/audit/<id>/<object>.json - --profile <profile>
+```
+
+Each operation has an `-intent.json`, written before the change, and a `-result.json` with `done`, `refused` or
+`not_confirmed`. An intent without a result means that the change may have happened: look at the entry in the portal.
+
+### The alarm `exceptions`
+
+`alrm-useast2-fndtrack-exceptions-org` counts events of the log of `fnc-useast2-fndtrack-exceptions-org`. Read the log
+around the time of the email. The `access` line of the same request has the route, the result and the reference.
+
+| In the log | It means | Do |
+|---|---|---|
+| `result_not_written` | The answer was right, but the audit has only the intent | Compare the intent with the entry in the portal and write down the outcome |
+| `email_not_sent` | The change may be in place and nobody got the email | Look at the last changes in the portal. Check the subscription of the alerts topic |
+| `not_confirmed` | The write gave no answer: it may have changed | Look at the list or the entry. Repeat the operation only if it is not there |
+| `unhandled_error` | A fault of the code; the page said "not confirmed" | Look at the entry, then fix the fault named by `error` |
+| `platform.report` with a `status` other than `success` | The function ran out of time or memory before it could log | As `not_confirmed` |
+
+The log never has the scope, the reason or a name. If the alerts topic itself fails, only the page and the log show it.
+
+### Withdraw everything in an emergency
+
+There is no command and no bulk action: only the exceptions function writes in the table.
+
+1. **Make the scans strict at once:** "Cut the reception" below. The pipelines ask the same API: without an answer they
+   compare with no exception. No report is received meanwhile.
+2. **If the portal or a session is not trusted:** also "Cut the portal API". Nothing can then be written.
+3. When the portal can be used, withdraw each exception and undo each mark, and open the reception again.
+4. **To stop using exceptions for longer:** revert, by pull request, the two new functions and their routes. Keep the
+   table, the statements and the lifecycle rule of `audit/`, and the log groups (the pipeline blocks their removal), and
+   take out of the `DependsOn` of the table what the revert removes. Every finding is open again; records and audit stay.
+
+### Table left behind after a failed deployment
+
+The table of exceptions has deletion protection, so a rollback of the deployment that creates it cannot delete it, and
+the next attempt fails with "already exists". The owner approves these steps:
+
+1. With the break-glass role, check that it is empty:
+   `aws dynamodb scan --table-name tb-useast2-fndtrack-exceptions-org --max-items 1`. If it has an item, never delete it:
+   import it.
+2. `aws dynamodb update-table --table-name tb-useast2-fndtrack-exceptions-org --no-deletion-protection-enabled`
+3. `aws dynamodb delete-table --table-name tb-useast2-fndtrack-exceptions-org`
+4. Delete any other empty leftover of the failed attempt with a fixed name (log groups), then `deploy` and `apply`.
+
+### Restore of the table of exceptions
+
+Point-in-time recovery keeps 35 days. The new table has no resource policy, point-in-time recovery, deletion protection
+or tags.
+
+1. Stop new changes: "Cut the portal API".
+2. With the break-glass role, `aws dynamodb restore-table-to-point-in-time` to
+   `tb-useast2-fndtrack-exceptions-restore-org`.
+3. Before anything else, add to it the policy of the current table (with its new ARN), protection and recovery.
+4. `PutItem` on the current table is denied to everybody but the function. In a reviewed pull request, add the
+   break-glass role to the statement `DenyWriteItems` of the table (and to its test), `deploy` and `apply`.
+5. Copy the wanted items back with the break-glass role. Items cannot be deleted: a later record stays unless it is
+   overwritten.
+6. Revert the pull request, deploy again and delete the restored table.
+
+### A busy Monday
+
+When many repositories scan at the same minute, a scan can run **strict** and stop for a finding that was accepted. The
+reception alarms `ingest5xx` and `ingestcalls` can also fire without a fault.
+
+- Run the stopped job again.
+- Give each repository its own minute in its schedule.
+- If it keeps happening, ask AWS to raise the quota of functions that run at once in the account.
+
+### Exceptions of the hooks (not in use yet)
+
+`HooksExceptions` in `parameters/org.json` stays `off`: no permission or setting of the hooks is deployed. The values
+`read` and `write` need the code of that stage, access granted by the hooks repository and the secret
+`HOOKS_TABLE_KEY_ARN` of the environment `infra` (one line, the ARN of the KMS key of the table of the hooks). While it
+is `off`, do not create the secret.
+
 ## Cut the reception
 
-To stop abuse, disable the default address of the API. Every request then gets 404. Tried on the reception on
+To stop abuse, disable the default address of the API. Every request then gets 404, the questions of the pipelines
+included. Tried on the reception on
 2026-12-28: the cut acts in about 2 seconds; after reopening, normal answers return in about 4 seconds, and the
 configuration of the API is the same as before.
 
@@ -424,5 +518,5 @@ The lifecycle rules are not affected by that statement: reports leave after 365 
 - A change of the budget notices (80 % or 100 %) replaces the budget, and its fixed name collides: change the name in
   the same edit.
 - Whoever can read the function configuration sees the names of the private repositories.
-- CloudFormation does not detect drift in the table policy: after each deployment compare the output of
-  `aws dynamodb get-resource-policy` with the template.
+- CloudFormation does not detect drift in the table policies: after each deployment compare the output of
+  `aws dynamodb get-resource-policy`, for both tables, with the template.

@@ -17,7 +17,7 @@ import 'message_view.dart';
 import 'paged_list.dart';
 import 'recheck.dart';
 
-/// All the findings, with filters. It only reads.
+/// All the findings, with filters.
 class FindingsScreen extends StatefulWidget {
   const FindingsScreen({super.key, required this.portal});
 
@@ -386,7 +386,10 @@ class _Row extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              StatusMark(finding.status),
+                              StatusMark(
+                                finding.status,
+                                until: finding.cover?.until,
+                              ),
                               if (finding.overdue) const OverdueMark(),
                             ],
                           ),
@@ -407,7 +410,10 @@ class _Row extends StatelessWidget {
                               children: <Widget>[
                                 Text(severity),
                                 const Text('·'),
-                                StatusMark(finding.status),
+                                StatusMark(
+                                  finding.status,
+                                  until: finding.cover?.until,
+                                ),
                               ],
                             ),
                             if (finding.overdue) const OverdueMark(),

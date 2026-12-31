@@ -61,6 +61,9 @@ class Session extends ChangeNotifier {
   final http.Client client;
   final DateTime Function() _now;
 
+  /// The moment of the clock of the session, for the dates of a screen.
+  DateTime clock() => _now();
+
   final Random _random;
 
   SessionPhase _phase = SessionPhase.starting;

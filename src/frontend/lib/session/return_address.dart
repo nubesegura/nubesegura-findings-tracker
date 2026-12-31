@@ -4,11 +4,16 @@ const String signedOutPath = '/signed-out';
 const String loginFailedPath = '/login-failed';
 const String findingsPath = '/findings';
 const String scansPath = '/scans';
+const String exceptionsPath = '/exceptions';
+const String newExceptionPath = '$exceptionsPath/new';
+const String markPath = '$exceptionsPath/mark';
 
 /// An identifier that says nothing about the finding.
 final RegExp findingIdPattern = RegExp(r'^[0-9a-f]{32}$');
 
 String findingPath(String id) => '$findingsPath/$id';
+
+String exceptionPath(String id) => '$exceptionsPath/$id';
 
 /// True for the address of one finding, the only one kept across the login.
 bool isFindingPath(String path) =>

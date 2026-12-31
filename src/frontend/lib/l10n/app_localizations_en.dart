@@ -16,6 +16,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get repositories => 'Repositories';
 
   @override
+  String get repositoriesShort => 'Repos.';
+
+  @override
   String get account => 'Account';
 
   @override
@@ -314,4 +317,566 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noScans => 'No reports received yet';
+
+  @override
+  String get exceptions => 'Exceptions';
+
+  @override
+  String get exception => 'Exception';
+
+  @override
+  String get newException => 'New exception';
+
+  @override
+  String get markFromScan => 'Mark from a scan';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get type => 'Type';
+
+  @override
+  String get control => 'Control';
+
+  @override
+  String get typeCheckov => 'Checkov';
+
+  @override
+  String get typeSoftware => 'Software';
+
+  @override
+  String get typeFalsePositive => 'False positive';
+
+  @override
+  String get typeRevoked => 'Revoked';
+
+  @override
+  String get stateInForce => 'In force';
+
+  @override
+  String get stateExpired => 'Expired';
+
+  @override
+  String get stateWithdrawn => 'Withdrawn';
+
+  @override
+  String get filterAccepted => 'Accepted';
+
+  @override
+  String get stateUndone => 'Undone';
+
+  @override
+  String get stateNotValid => 'Not valid';
+
+  @override
+  String get noExceptions => 'No exceptions in force';
+
+  @override
+  String get noExceptionMatches => 'No exceptions match. Clear the filters.';
+
+  @override
+  String get noExceptionsInState => 'No exceptions to show';
+
+  @override
+  String get hooksUnavailable =>
+      'Exceptions of hooks are not available now. The list is incomplete.';
+
+  @override
+  String untilDate(String date) {
+    return 'Until $date';
+  }
+
+  @override
+  String expiresSoon(int count, String date) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days left',
+      one: '1 day left',
+      zero: 'Last day today',
+    );
+    return '$_temp0 ($date)';
+  }
+
+  @override
+  String expiredOn(String date) {
+    return 'Expired $date';
+  }
+
+  @override
+  String get noEndDate => 'No end date';
+
+  @override
+  String acceptedUntil(String date) {
+    return 'Accepted until $date';
+  }
+
+  @override
+  String get accept => 'Accept for a time';
+
+  @override
+  String get falsePositive => 'False positive';
+
+  @override
+  String get revoked => 'Revoked';
+
+  @override
+  String get seeException => 'See exception';
+
+  @override
+  String get seeMark => 'See mark';
+
+  @override
+  String get change => 'Change';
+
+  @override
+  String get withdraw => 'Withdraw';
+
+  @override
+  String get undo => 'Undo';
+
+  @override
+  String get registerAgain => 'Register again';
+
+  @override
+  String get lastDay => 'Last day';
+
+  @override
+  String get reason => 'Reason';
+
+  @override
+  String get vulnerability => 'Vulnerability';
+
+  @override
+  String get identifiers => 'Identifiers';
+
+  @override
+  String get branch => 'Branch';
+
+  @override
+  String get allResources => 'All resources';
+
+  @override
+  String get commitName => 'Commit';
+
+  @override
+  String get line => 'Line';
+
+  @override
+  String get results => 'Results at this place';
+
+  @override
+  String get createdBy => 'Registered by';
+
+  @override
+  String get updatedBy => 'Changed by';
+
+  @override
+  String get pipelineNotUsing => 'Its pipeline does not use this exception yet';
+
+  @override
+  String get coveredFindings => 'Findings it covers';
+
+  @override
+  String get noMatchingFinding => 'No matching finding';
+
+  @override
+  String get hooksNoFindings => 'Hooks do not send findings here';
+
+  @override
+  String moreFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count more findings',
+      one: '1 more finding',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get audit => 'Audit';
+
+  @override
+  String get auditRegister => 'Registered';
+
+  @override
+  String get auditChange => 'Changed';
+
+  @override
+  String get auditWithdraw => 'Withdrawn';
+
+  @override
+  String get auditMark => 'Marked';
+
+  @override
+  String get auditUndo => 'Undone';
+
+  @override
+  String get auditDone => 'Done';
+
+  @override
+  String get auditRefused => 'Refused';
+
+  @override
+  String get auditNotConfirmed => 'Not confirmed';
+
+  @override
+  String get noAudit => 'No audit records';
+
+  @override
+  String get exceptionNotFound => 'This exception does not exist';
+
+  @override
+  String get goToExceptions => 'Go to exceptions';
+
+  @override
+  String get viewException => 'View exception';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get backToEdit => 'Back to edit';
+
+  @override
+  String get choose => 'Choose';
+
+  @override
+  String fieldProblem(String field, String problem) {
+    return '$field: $problem';
+  }
+
+  @override
+  String get checking => 'Checking...';
+
+  @override
+  String get registering => 'Registering...';
+
+  @override
+  String get saving => 'Saving...';
+
+  @override
+  String get marking => 'Marking...';
+
+  @override
+  String get checkRegistration => 'Check before you register';
+
+  @override
+  String get checkChange => 'Check the change';
+
+  @override
+  String get writeNotFound =>
+      'Not found. Reload and try again. Nothing changed.';
+
+  @override
+  String dateUtc(String date) {
+    return '$date (UTC)';
+  }
+
+  @override
+  String get everyBranch => 'It applies to every branch.';
+
+  @override
+  String get everyResource => 'It applies to every resource of this rule.';
+
+  @override
+  String get branchHelp => 'A branch name, or * for every branch.';
+
+  @override
+  String get resourceOptional => 'Resource (optional)';
+
+  @override
+  String get dateFormat => 'YYYY-MM-DD';
+
+  @override
+  String get openCalendar => 'Open the calendar';
+
+  @override
+  String get quickWeek => '1 week';
+
+  @override
+  String get quickMonth => '1 month';
+
+  @override
+  String get quickThreeMonths => '3 months';
+
+  @override
+  String quickMaximum(int days) {
+    return 'Maximum ($days days)';
+  }
+
+  @override
+  String lastDateAllowed(String date, int days) {
+    return 'At most $date, in $days days (UTC).';
+  }
+
+  @override
+  String get reasonHelp => 'Do not write secrets or personal data.';
+
+  @override
+  String reasonCount(int count, int max) {
+    return '$count/$max';
+  }
+
+  @override
+  String get reviewException => 'Review exception';
+
+  @override
+  String get registerException => 'Register exception';
+
+  @override
+  String identifiersAdded(String names) {
+    return 'Added from the findings: $names';
+  }
+
+  @override
+  String findingsCovered(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'It covers $count findings now',
+      one: 'It covers 1 finding now',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get noFindingMatches => 'No finding matches: check the values';
+
+  @override
+  String get registered =>
+      'Registered. The pipelines use it from their next scan.';
+
+  @override
+  String duplicate(String date) {
+    return 'An equal exception is in force until $date. Change it instead.';
+  }
+
+  @override
+  String get duplicateMark => 'An equal one is in force. Change it instead.';
+
+  @override
+  String get openIt => 'Open it';
+
+  @override
+  String get nothingChanged => 'Nothing changed. Try again.';
+
+  @override
+  String nothingChangedReference(String reference) {
+    return 'Nothing changed. Try again. Reference: $reference';
+  }
+
+  @override
+  String get notConfirmed =>
+      'Not confirmed. It may have been saved: check before you try again.';
+
+  @override
+  String notConfirmedReference(String reference) {
+    return 'Not confirmed. It may have been saved: check before you try again. Reference: $reference';
+  }
+
+  @override
+  String get emailNotSent => 'The email was not sent.';
+
+  @override
+  String get discardTitle => 'Discard what you wrote?';
+
+  @override
+  String get discardMessage => 'It is not saved anywhere.';
+
+  @override
+  String get discard => 'Discard';
+
+  @override
+  String get keepEditing => 'Keep editing';
+
+  @override
+  String get changeException => 'Change exception';
+
+  @override
+  String get reviewChange => 'Review change';
+
+  @override
+  String get saveChange => 'Save change';
+
+  @override
+  String before(String value) {
+    return 'Before: $value';
+  }
+
+  @override
+  String after(String value) {
+    return 'After: $value';
+  }
+
+  @override
+  String get noDifference => 'Change the date or the reason.';
+
+  @override
+  String get changeSaved => 'Change saved.';
+
+  @override
+  String get changedByAnother =>
+      'This exception changed. These are its present values.';
+
+  @override
+  String get withdrawTitle => 'Withdraw this exception?';
+
+  @override
+  String get withdrawMessage => 'Its findings may be open again.';
+
+  @override
+  String get keepIt => 'Keep it';
+
+  @override
+  String get withdrawException => 'Withdraw exception';
+
+  @override
+  String get withdrawn => 'Withdrawn. Its findings may be open again.';
+
+  @override
+  String get undoTitle => 'Undo this mark?';
+
+  @override
+  String get undoMark => 'Undo mark';
+
+  @override
+  String get undone => 'Undone. Its findings may be open again.';
+
+  @override
+  String get markTitle => 'Mark a finding';
+
+  @override
+  String get mark => 'Mark';
+
+  @override
+  String get pasteJson => 'Finding printed by the scan (JSON)';
+
+  @override
+  String get notAFinding => 'This is not a finding printed by the scan';
+
+  @override
+  String get secretWarning =>
+      'A real secret must be revoked, never marked as a false positive.';
+
+  @override
+  String get notReal => 'It is not real';
+
+  @override
+  String get confirmNotReal => 'Confirm that it is not real.';
+
+  @override
+  String get revokedNote =>
+      'The portal cannot check that the secret was revoked.';
+
+  @override
+  String get revokedOnlySecrets =>
+      'Only a secret found by gitleaks can be marked as revoked.';
+
+  @override
+  String marksResults(int count) {
+    return 'It marks the $count results at this place.';
+  }
+
+  @override
+  String get markNoEnd => 'It has no end date. It can be undone.';
+
+  @override
+  String get markedFalsePositive => 'Marked as a false positive.';
+
+  @override
+  String get markedRevoked => 'Marked as revoked.';
+
+  @override
+  String get alreadyCovered => 'This finding is already covered.';
+
+  @override
+  String get errorRequired => 'Write a value.';
+
+  @override
+  String get errorChoose => 'Choose one.';
+
+  @override
+  String get errorFormat => 'This value is not valid.';
+
+  @override
+  String get errorWildcard => 'Wildcards are not allowed.';
+
+  @override
+  String get errorNotInCatalog => 'This value is not registered.';
+
+  @override
+  String get errorDate => 'Write a date as YYYY-MM-DD.';
+
+  @override
+  String get errorDatePast => 'Choose today or a later day.';
+
+  @override
+  String errorDateLast(int days) {
+    return 'Choose at most $days days from today.';
+  }
+
+  @override
+  String errorReason(int min, int max) {
+    return 'Write $min to $max characters.';
+  }
+
+  @override
+  String get errorReasonLine => 'Write it in one line.';
+
+  @override
+  String get errorReasonHidden => 'Remove hidden or control characters.';
+
+  @override
+  String get errorReasonEmoji => 'Remove combined emoji.';
+
+  @override
+  String get errorTooMany =>
+      'It has changed too many times. Withdraw it and register another.';
+
+  @override
+  String eventDateChanged(String date) {
+    return 'Date changed, until $date';
+  }
+
+  @override
+  String get eventExpired => 'Open again (expired)';
+
+  @override
+  String get eventWithdrawn => 'Open again (withdrawn)';
+
+  @override
+  String get eventUndone => 'Undone';
+
+  @override
+  String get eventCountExceeded => 'Open again: more results than marked';
+
+  @override
+  String get eventOther => 'Other change';
+
+  @override
+  String get stateNoOpenFindings => 'No open findings';
+
+  @override
+  String acceptedCount(int count) {
+    return '$count accepted';
+  }
+
+  @override
+  String falsePositiveCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count false positives',
+      one: '1 false positive',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String revokedCount(int count) {
+    return '$count revoked';
+  }
 }

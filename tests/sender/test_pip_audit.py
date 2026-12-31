@@ -188,3 +188,10 @@ def test_a_scan_that_can_audit_no_file_fails(tmp_path: Path) -> None:
 def test_a_repository_without_requirement_files_has_an_empty_report(tmp_path: Path) -> None:
     report = json.loads(pip_audit.scan("tool-python", tmp_path, ["README.md"], run=Audit()))
     assert (report["result"], report["targets"], report["not_scanned"]) == ("ok", [], [])
+
+
+def test_with_the_api_the_excluded_ones_are_sent_and_the_file_is_not_read(tmp_path: Path) -> None:
+    audit = Audit()
+    root = repository(tmp_path, "badly written line of the file\n")
+    pip_audit.scan("python", root, FILES, run=audit, exclude=False)
+    assert audit.commands and not any("--ignore-vuln" in command for command in audit.commands)

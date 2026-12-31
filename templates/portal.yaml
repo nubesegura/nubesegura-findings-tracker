@@ -2,8 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   Findings tracker, portal stack (us-east-2): private site behind CloudFront, sign-in through Cognito with IAM Identity
-  Center, portal API, the state, findings and report functions and the function that cuts the site. It uses the table,
-  the reports bucket, the alerts topic and the list of repositories of the core stack by their names.
+  Center, portal API, the state, findings, report and exceptions functions and the function that cuts the site. It uses
+  the tables, the reports bucket, the alerts topic and the list of repositories of the core stack by their names.
 
 Parameters:
   LoginDomainPrefix:
@@ -54,6 +54,18 @@ Parameters:
     NoEcho: true
     Default: ""
     AllowedPattern: "^$|^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[A-Za-z0-9-]+$"
+  HooksExceptions:
+    Type: String
+    Description: >-
+      What the portal does with the exceptions of the hooks, in the table of another account. off: nothing; read: lists
+      them; write: also manages them.
+    AllowedValues: ["off", read, write]
+    Default: "off"
+  HooksTableKeyArn:
+    Type: String
+    Description: KMS key of the table of the exceptions of the hooks. Its account is the one of the table. Empty while off.
+    NoEcho: true
+    AllowedPattern: "^$|^arn:aws[a-z-]*:kms:us-east-2:[0-9]{12}:key/[A-Za-z0-9-]+$"
 
 Rules:
   OnlyUsEast2:
@@ -65,8 +77,15 @@ Rules:
     Assertions:
       - Assert: !Not [!Equals [!Ref SiteCertificateArn, ""]]
         AssertDescription: SiteCertificateArn is required outside the prepare stage.
+  HooksKey:
+    RuleCondition: !Not [!Equals [!Ref HooksExceptions, "off"]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HooksTableKeyArn, ""]]
+        AssertDescription: HooksTableKeyArn is required unless HooksExceptions is off.
 
 Conditions:
+  HooksRead: !Not [!Equals [!Ref HooksExceptions, "off"]]
+  HooksWrite: !Equals [!Ref HooksExceptions, write]
   IsPrepare: !Equals [!Ref SiteStage, prepare]
   IsOwn: !Equals [!Ref SiteStage, own]
   # The rule already requires the certificate outside prepare; the distribution that names it needs one.
@@ -177,6 +196,50 @@ Resources:
               Value: no-cache
               Override: false
 
+  # Viewer request of /api/*. It decides by method, path and headers, never by the body, and answers its own refusals.
+  # The function behind a POST checks the size again: the API has a name of its own that does not pass here.
+  ApiGuardFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ["cff-${R}-fndtrack-api-guard-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Methods, path and declared size of the requests to the API
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+            var request = event.request;
+            if (request.method === 'GET') {
+                return request;
+            }
+            if (request.method !== 'POST') {
+                return refuse(405, 'Method Not Allowed');
+            }
+            if (!/^\/api\/(exceptions(\/review|\/h?[0-9a-f]{32}\/(change|withdraw))?|marks(\/[0-9a-f]{32}\/undo)?)$/
+                    .test(request.uri)) {
+                return refuse(404, 'Not Found');
+            }
+            var length = request.headers['content-length'];
+            if (request.headers['transfer-encoding'] || !length || length.multiValue
+                    || !/^[0-9]+$/.test(length.value) || Number(length.value) < 1) {
+                return refuse(411, 'Length Required');
+            }
+            if (Number(length.value) > 8192) {
+                return refuse(413, 'Content Too Large');
+            }
+            return request;
+        }
+
+        function refuse(statusCode, statusDescription) {
+            return { statusCode: statusCode, statusDescription: statusDescription };
+        }
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
   # No web ACL (the cut function limits the cost) and no custom error responses (they would replace the 403 of the
   # API): decisions of the design. The function `cutoff` sets Enabled to false,
   # and an update of this resource sets it back: see the workflow `apply` and the runbook.
@@ -228,7 +291,11 @@ Resources:
           - PathPattern: /api/*
             TargetOriginId: api
             ViewerProtocolPolicy: https-only
-            AllowedMethods: [GET, HEAD]
+            # The only set of CloudFront with POST. The guard lets GET and the POST paths through.
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt ApiGuardFunction.FunctionMetadata.FunctionARN
             Compress: false
             # Managed policy CachingDisabled
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
@@ -467,6 +534,167 @@ Resources:
       SourceAccount: !Ref "AWS::AccountId"
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/scans/*/*/*/report
 
+  ExceptionsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/exceptions
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  ExceptionsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/exceptions
+
+  ExceptionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/exceptions/{id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  ExceptionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/exceptions/*
+
+  ExceptionFormRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/exception-form
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  ExceptionFormPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/exception-form
+
+  ExceptionsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ExceptionsFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  ReviewRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/exceptions/review
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  RegisterRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/exceptions
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  ChangeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/exceptions/{id}/change
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  WithdrawRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/exceptions/{id}/withdraw
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  MarkRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/marks
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  UndoRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /api/marks/{id}/undo
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${ExceptionsIntegration}
+
+  # The whole policy of the function: the POST routes of the API invoke it and every other invocation is denied, also
+  # with a qualifier. No AWS::Lambda::Permission for this function: both types write the same policy.
+  ExceptionsResourcePolicy:
+    Type: AWS::Lambda::ResourcePolicy
+    Properties:
+      ResourceArn: !GetAtt ExceptionsFunction.Arn
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowApiRoutes
+            Effect: Allow
+            Principal:
+              Service: apigateway.amazonaws.com
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt ExceptionsFunction.Arn
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+              ArnLike:
+                aws:SourceArn:
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/review
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/*/change
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/*/withdraw
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/marks
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/marks/*/undo
+          - Sid: DenyOtherInvocation
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - lambda:InvokeFunction
+              - lambda:InvokeFunctionUrl
+            Resource:
+              - !GetAtt ExceptionsFunction.Arn
+              - !Sub ${ExceptionsFunction.Arn}:*
+            Condition:
+              ArnNotLike:
+                aws:SourceArn:
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/review
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/*/change
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/exceptions/*/withdraw
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/marks
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/api/marks/*/undo
+
   # Who was rejected by the gateway: kept when the stack is deleted.
   PortalAccessLogGroup:
     Type: AWS::Logs::LogGroup
@@ -654,6 +882,18 @@ Resources:
                 Condition:
                   ForAllValues:StringEquals:
                     dynamodb:LeadingKeys: [STATE]
+              # The active findings only, to discount the covered ones.
+              - Sid: ReadActiveFindings
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/gsi1", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [ACTIVE]
+              - Sid: ReadExceptions
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
               # The store ARN carries the management account, taken from the instance key ARN. Users, groups and
               # memberships have no account in their ARN, and any user can sign in: their wildcard is unavoidable.
               # The boundary has to allow these three actions to this role (IB9 of the accounts baseline).
@@ -713,6 +953,7 @@ Resources:
           SECOPS_GROUP_ID: !Ref SecOpsGroupId
           CLIENT_ID: !Ref UserPoolClient
           HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          EXCEPTIONS_TABLE: !Sub ["tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           REGISTRY_FILE: /opt/repositories.json
           PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
       Tags:
@@ -742,7 +983,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub ["iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
-      Description: Execution role of the function of the findings and the scans
+      Description: Execution role of the function of the findings, the scans and the reading of exceptions
       MaxSessionDuration: 3600
       PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
       AssumeRolePolicyDocument:
@@ -769,6 +1010,42 @@ Resources:
                 Effect: Allow
                 Action: dynamodb:GetItem
                 Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: ReadExceptions
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              # The audit of the exceptions, shown in the detail: list and read that prefix only.
+              - Sid: ReadAudit
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/audit/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: ListAudit
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  StringLike:
+                    s3:prefix: audit/*
+              - !If
+                - HooksRead
+                - Sid: ScanHooks
+                  Effect: Allow
+                  Action: dynamodb:Scan
+                  Resource: !Sub
+                    - arn:${AWS::Partition}:dynamodb:${AWS::Region}:${Account}:table/tb-useast2-cfnhooks-exceptions-org
+                    # The padding keeps the index inside the list while the parameter is empty.
+                    - Account: !Select [4, !Split [":", !Sub "${HooksTableKeyArn}::::"]]
+                - !Ref AWS::NoValue
+              - !If
+                - HooksRead
+                - Sid: HooksKey
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref HooksTableKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub dynamodb.${AWS::Region}.amazonaws.com
+                - !Ref AWS::NoValue
               - Sid: GroupLookup
                 Effect: Allow
                 Action:
@@ -806,7 +1083,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub ["fnc-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
-      Description: Serves GET /api/findings, /api/findings/{id} and /api/scans
+      Description: Serves the GET routes of the findings, the scans and the exceptions
       CodeUri: ../src/backend/
       Handler: services.findings.handler.lambda_handler
       Runtime: python3.14
@@ -825,6 +1102,16 @@ Resources:
           SECOPS_GROUP_ID: !Ref SecOpsGroupId
           CLIENT_ID: !Ref UserPoolClient
           HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          EXCEPTIONS_TABLE: !Sub ["tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          HOOKS_EXCEPTIONS: !If [HooksRead, !Ref HooksExceptions, !Ref "AWS::NoValue"]
+          HOOKS_TABLE: !If
+            - HooksRead
+            - !Sub
+              - arn:${AWS::Partition}:dynamodb:${AWS::Region}:${Account}:table/tb-useast2-cfnhooks-exceptions-org
+              # The padding keeps the index inside the list while the parameter is empty.
+              - Account: !Select [4, !Split [":", !Sub "${HooksTableKeyArn}::::"]]
+            - !Ref AWS::NoValue
           REGISTRY_FILE: /opt/repositories.json
           PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
       Tags:
@@ -948,6 +1235,169 @@ Resources:
         repo-name: nubesegura-findings-tracker
         env-type: org
 
+  # ---------------------------------------------------------------- Exceptions function: every write of the portal
+  # Who registered and changed what: kept when the stack is deleted.
+  ExceptionsLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ExceptionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the function that writes the exceptions
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Put and query: nothing updates or deletes an item, and the policy of the table denies it too.
+              - Sid: WriteExceptions
+                Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:PutItem
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: ReadStates
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [STATE]
+              - Sid: ReadActiveFindings
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org/index/gsi1", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [ACTIVE]
+              # Create only: the policy of the bucket requires If-None-Match and denies deletion.
+              - Sid: CreateAudit
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-fndtrack-reports-${AWS::AccountId}-org/audit/*", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: TellSecOps
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - !If
+                - HooksWrite
+                - Sid: ManageHooks
+                  Effect: Allow
+                  Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                  Resource: !Sub
+                    - arn:${AWS::Partition}:dynamodb:${AWS::Region}:${Account}:table/tb-useast2-cfnhooks-exceptions-org
+                    # The padding keeps the index inside the list while the parameter is empty.
+                    - Account: !Select [4, !Split [":", !Sub "${HooksTableKeyArn}::::"]]
+                - !Ref AWS::NoValue
+              - !If
+                - HooksWrite
+                - Sid: HooksKey
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref HooksTableKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub dynamodb.${AWS::Region}.amazonaws.com
+                - !Ref AWS::NoValue
+              - Sid: GroupLookup
+                Effect: Allow
+                Action:
+                  - identitystore:GetUserId
+                  - identitystore:DescribeUser
+                  - identitystore:IsMemberInGroups
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:identitystore::${ManagementAccount}:identitystore/${IdentityStoreId}
+                    - ManagementAccount: !Select [4, !Split [":", !Ref InstanceKeyArn]]
+                  - !Sub arn:${AWS::Partition}:identitystore:::user/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::group/*
+                  - !Sub arn:${AWS::Partition}:identitystore:::membership/*
+              - Sid: InstanceKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref InstanceKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub identitystore.${AWS::Region}.amazonaws.com
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ExceptionsLogGroup.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  ExceptionsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Serves the POST routes of the exceptions and the marks
+      CodeUri: ../src/backend/
+      Handler: services.exceptions.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Role: !GetAtt ExceptionsRole.Arn
+      Layers:
+        - !Ref RegistryLayer
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ExceptionsLogGroup
+      Environment:
+        Variables:
+          IDENTITY_STORE_ID: !Ref IdentityStoreId
+          SECOPS_GROUP_ID: !Ref SecOpsGroupId
+          CLIENT_ID: !Ref UserPoolClient
+          # The only Origin that a write may carry.
+          SITE_ORIGIN: !Sub https://${SiteDomainName}
+          HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          EXCEPTIONS_TABLE: !Sub ["tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          ALERTS_TOPIC_ARN: !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          HOOKS_EXCEPTIONS: !If [HooksWrite, write, !Ref "AWS::NoValue"]
+          HOOKS_TABLE: !If
+            - HooksWrite
+            - !Sub
+              - arn:${AWS::Partition}:dynamodb:${AWS::Region}:${Account}:table/tb-useast2-cfnhooks-exceptions-org
+              # The padding keeps the index inside the list while the parameter is empty.
+              - Account: !Select [4, !Split [":", !Sub "${HooksTableKeyArn}::::"]]
+            - !Ref AWS::NoValue
+          REGISTRY_FILE: /opt/repositories.json
+          PRIVATE_REPOSITORY_NAMES: !Ref PrivateRepositoryNames
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
   # ---------------------------------------------------------------- Automatic cut of the site (design 11.1)
   CutoffLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1064,6 +1514,41 @@ Resources:
       Period: 300
       EvaluationPeriods: 1
       Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub ["arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sns-${R}-fndtrack-alerts-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # One metric: the event that the function writes, or an invocation that ended before it could write it.
+  ExceptionsFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ExceptionsLogGroup
+      FilterPattern: >-
+        { ($.event = "result_not_written") || ($.event = "email_not_sent") || ($.event = "not_confirmed") ||
+        ($.event = "unhandled_error") || (($.type = "platform.report") && ($.record.status != "success")) }
+      MetricTransformations:
+        - MetricNamespace: !Ref "AWS::StackName"
+          MetricName: ExceptionsFailure
+          MetricValue: "1"
+
+  ExceptionsFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: A change of an exception failed or was not fully recorded. See the log of the function.
+      Namespace: !Ref "AWS::StackName"
+      MetricName: ExceptionsFailure
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:

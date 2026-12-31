@@ -3,8 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../api/exceptions.dart';
 import '../api/findings.dart';
 import '../api/load_controller.dart';
+import '../api/state.dart';
 import '../app/app_theme.dart';
 import '../app/portal.dart';
 import '../app/shell.dart';
@@ -17,7 +19,7 @@ import 'message_view.dart';
 import 'paged_list.dart';
 import 'recheck.dart';
 
-/// One finding and its history. It is only read.
+/// One finding, its history and what can be done about it.
 class FindingScreen extends StatefulWidget {
   const FindingScreen({super.key, required this.portal, required this.id});
 
@@ -47,6 +49,60 @@ class _FindingScreenState extends State<FindingScreen> {
   void dispose() {
     _detail.dispose();
     super.dispose();
+  }
+
+  void _accept(Finding finding) {
+    final bool software = finding.tool == Tool.pipAudit;
+    widget.portal.exceptionDraft = ExceptionDraft(
+      type: software ? ExceptionType.software : ExceptionType.checkov,
+      repositoryId: finding.repositoryId,
+      package: finding.package ?? '',
+      vulnerability: software ? finding.rule : '',
+      rule: software ? '' : finding.rule,
+      resource: finding.resource ?? '',
+      back: findingPath(finding.id),
+    );
+    context.go(newExceptionPath);
+  }
+
+  void _mark(Finding finding, ExceptionType mark) {
+    widget.portal.markDraft = MarkDraft(mark: mark, finding: finding);
+    context.go(markPath);
+  }
+
+  /// A covered finding only leads to what covers it; a solved one has nothing
+  /// to do. A secret is never accepted.
+  List<Widget> _actions(BuildContext context, Finding finding) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final Cover? cover = finding.cover;
+    if (cover != null && finding.status.covered) {
+      return <Widget>[
+        FilledButton(
+          onPressed: () => context.go(exceptionPath(cover.id)),
+          child: Text(
+            finding.status == FindingStatus.accepted
+                ? l10n.seeException
+                : l10n.seeMark,
+          ),
+        ),
+      ];
+    }
+    if (!finding.status.isOpen) return const <Widget>[];
+    Widget falsePositive() => Text(l10n.falsePositive);
+    void asFalsePositive() => _mark(finding, ExceptionType.falsePositive);
+    if (finding.tool == Tool.gitleaks) {
+      return <Widget>[
+        FilledButton(onPressed: asFalsePositive, child: falsePositive()),
+        TextButton(
+          onPressed: () => _mark(finding, ExceptionType.revoked),
+          child: Text(l10n.revoked),
+        ),
+      ];
+    }
+    return <Widget>[
+      FilledButton(onPressed: () => _accept(finding), child: Text(l10n.accept)),
+      TextButton(onPressed: asFalsePositive, child: falsePositive()),
+    ];
   }
 
   @override
@@ -98,6 +154,7 @@ class _FindingScreenState extends State<FindingScreen> {
                         child: _Detail(
                           data,
                           onOpen: widget.portal.session.browser.openTab,
+                          actions: _actions(context, data.finding),
                         ),
                       ),
                     ),
@@ -112,12 +169,13 @@ class _FindingScreenState extends State<FindingScreen> {
 }
 
 class _Detail extends StatelessWidget {
-  const _Detail(this.detail, {required this.onOpen});
+  const _Detail(this.detail, {required this.onOpen, required this.actions});
 
   final FindingDetail detail;
 
   /// Opens an address in a new tab.
   final ValueChanged<Uri> onOpen;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +212,7 @@ class _Detail extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(severityLabel(l10n, finding.severity)),
-            StatusMark(finding.status),
+            StatusMark(finding.status, until: finding.cover?.until, utc: true),
             Text(l10n.daysOpen(finding.daysOpen)),
             if (finding.overdue) const OverdueMark(),
           ],
@@ -185,6 +243,14 @@ class _Detail extends StatelessWidget {
               l10n.viewControl,
               semanticsLabel: l10n.viewControlNewTab,
             ),
+          ),
+        ],
+        if (actions.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: actions,
           ),
         ],
         const SizedBox(height: AppSpacing.lg),
@@ -238,7 +304,7 @@ class _Event extends StatelessWidget {
     final AppLocalizations l10n = AppLocalizations.of(context);
     String outcome = l10n.commitCopied;
     try {
-      await Clipboard.setData(ClipboardData(text: event.commit));
+      await Clipboard.setData(ClipboardData(text: event.commit!));
     } on Exception {
       // The browser may refuse the access to the clipboard.
       outcome = l10n.commitNotCopied;
@@ -251,12 +317,29 @@ class _Event extends StatelessWidget {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final bool compact = isCompact(context);
     final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final String? until = event.until;
     final String type = switch (event.type) {
       EventType.opened => l10n.eventOpened,
       EventType.reopened => l10n.findingReopened,
       EventType.solved => l10n.noLongerReported,
+      EventType.acceptedUntil =>
+        until == null
+            ? l10n.filterAccepted
+            : l10n.acceptedUntil(longDate(until)),
+      EventType.dateChanged =>
+        until == null
+            ? l10n.auditChange
+            : l10n.eventDateChanged(longDate(until)),
+      EventType.expired => l10n.eventExpired,
+      EventType.withdrawn => l10n.eventWithdrawn,
+      EventType.falsePositive => l10n.typeFalsePositive,
+      EventType.revoked => l10n.typeRevoked,
+      EventType.undone => l10n.eventUndone,
+      EventType.countExceeded => l10n.eventCountExceeded,
+      EventType.other => l10n.eventOther,
     };
-    final String sha = shortCommit(event.commit);
+    final String? commitName = event.commit;
+    final String sha = shortCommit(commitName ?? '');
     Widget column(String text, double width) => ConstrainedBox(
       constraints: BoxConstraints(minWidth: scaler.scale(width)),
       child: Text(text),
@@ -284,11 +367,11 @@ class _Event extends StatelessWidget {
                 compact ? 88 : 164,
               ),
               column(type, compact ? 0 : 144),
-              if (!compact) commit,
+              if (!compact && commitName != null) commit,
             ],
           ),
           // A phone puts the commit on a line of its own.
-          if (compact) commit,
+          if (compact && commitName != null) commit,
           if (event.type == EventType.solved)
             Padding(
               padding: const EdgeInsets.only(left: AppSpacing.lg),

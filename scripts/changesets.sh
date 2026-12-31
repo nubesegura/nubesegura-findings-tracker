@@ -57,6 +57,10 @@ mask() {
   # A tool could print the parts alone: the account of the management account, the key and the SAML application.
   name="${INSTANCE_KEY_ARN:-}" && hide "$(cut -d: -f5 <<<"$name")" && hide "${name##*/}"
   name="${SAML_METADATA_URL:-}" && hide "${name##*/}"
+  # Empty while the hooks are off. It holds the account of the table of the hooks.
+  name="${HOOKS_TABLE_KEY_ARN:-}"
+  [[ $name != *$'\n'* ]] || die "The secret HOOKS_TABLE_KEY_ARN must be one line"
+  hide "$name" && hide "$(cut -d: -f5 <<<"$name")" && hide "${name##*/}"
   hide "$(cut -d: -f5 <<<"$ROLE_ARN")"
   names="$(jq -r 'if type == "object" then .[] else error("") end' <<<"$PRIVATE_REPOSITORY_NAMES" 2>/dev/null)" ||
     die "PRIVATE_REPOSITORY_NAMES must be a JSON object"
@@ -116,7 +120,7 @@ review() {
     fi
     if [[ $replacement == True ]] ||
       [[ $replacement == Conditional && (-n $named || $dynamic != true) ]] ||
-      [[ $action == Remove && (-n $named || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report)LogGroup$) ]]; then
+      [[ $action == Remove && (-n $named || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report|Exceptions|Pipeline)LogGroup$) ]]; then
       flag="**BLOCKED**" && blocked=$((blocked + 1))
     fi
     say "| $id | $type | $action | $replacement | $flag |"
@@ -164,8 +168,10 @@ parameters() {
         SamlMetadataUrl: $ENV.SAML_METADATA_URL, IdentityStoreId: $ENV.IDENTITY_STORE_ID,
         SecOpsGroupId: $ENV.SECOPS_GROUP_ID, InstanceKeyArn: $ENV.INSTANCE_KEY_ARN,
         DistributionId: $ENV.DISTRIBUTION_ID} | with_entries(select((.value // "") != "")))
-      # Always passed, empty too: the stack never keeps an earlier one. A rule rejects empty outside prepare.
-      + {SiteCertificateArn: ($ENV.SITE_CERTIFICATE_ARN // "")}) as $values
+      # Always passed, empty too: the stack never keeps an earlier one. A rule rejects an empty certificate
+      # outside prepare, and an empty key unless HooksExceptions is off.
+      + {SiteCertificateArn: ($ENV.SITE_CERTIFICATE_ARN // ""),
+        HooksTableKeyArn: ($ENV.HOOKS_TABLE_KEY_ARN // "")}) as $values
     | [$declared[] as $key | {ParameterKey: $key, ParameterValue: ($values[$key] // error($key)
         | if type == "array" then join(",") else tostring end)}]' parameters/org.json
 }

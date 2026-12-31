@@ -1,5 +1,5 @@
 name: findings_tracker
-description: "Read-only portal of the security findings of the repositories."
+description: "Portal of the security findings of the repositories and of their exceptions."
 publish_to: 'none'
 version: 1.0.0+1
 

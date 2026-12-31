@@ -38,6 +38,16 @@ class WebBrowser implements Browser {
     'findings-tracker.session',
   );
 
+  static final web.EventListener _beforeUnload = ((web.Event event) {
+    event.preventDefault();
+  }).toJS;
+
+  /// The same listener is added once, however often it is asked.
+  @override
+  void askBeforeLeaving({required bool ask}) => ask
+      ? web.window.addEventListener('beforeunload', _beforeUnload)
+      : web.window.removeEventListener('beforeunload', _beforeUnload);
+
   @override
   void saveFile(String name, Uint8List bytes) {
     final String url = web.URL.createObjectURL(

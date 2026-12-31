@@ -5,8 +5,12 @@ import '../api/api_client.dart';
 import '../l10n/app_localizations.dart';
 import '../session/return_address.dart';
 import '../session/session.dart';
+import '../ui/exception_form_screen.dart';
+import '../ui/exception_screen.dart';
+import '../ui/exceptions_screen.dart';
 import '../ui/finding_screen.dart';
 import '../ui/findings_screen.dart';
+import '../ui/mark_screen.dart';
 import '../ui/message_view.dart';
 import '../ui/repositories_screen.dart';
 import '../ui/sample_strip.dart';
@@ -52,6 +56,8 @@ class _PortalAppState extends State<PortalApp> {
     if (widget.session.phase == SessionPhase.signedIn) return;
     final GoRouter? router = _router;
     _router = null;
+    // At once: the page leaves for the login before the next frame.
+    widget.session.browser.askBeforeLeaving(ask: false);
     // After the frame that removes the widgets that listen to it.
     WidgetsBinding.instance.addPostFrameCallback((_) => router?.dispose());
   }
@@ -142,8 +148,37 @@ class _PortalAppState extends State<PortalApp> {
             ),
           ],
         ),
+        _destination(
+          exceptionsPath,
+          ExceptionsScreen(portal: portal),
+          routes: <RouteBase>[
+            _form(portal, 'new', () => ExceptionFormScreen(portal: portal)),
+            _form(portal, 'mark', () => MarkScreen(portal: portal)),
+            GoRoute(
+              path: ':id',
+              onExit: (_, _) => portal.canLeave?.call() ?? true,
+              builder: (_, GoRouterState state) {
+                final String id = state.pathParameters['id']!;
+                return ExceptionScreen(
+                  key: ValueKey<String>(id),
+                  portal: portal,
+                  id: id,
+                );
+              },
+            ),
+          ],
+        ),
         _destination(scansPath, ScansScreen(portal: portal)),
       ],
+    );
+  }
+
+  /// A screen that asks before the data typed in it is lost.
+  GoRoute _form(Portal portal, String path, Widget Function() screen) {
+    return GoRoute(
+      path: path,
+      onExit: (_, _) => portal.canLeave?.call() ?? true,
+      builder: (_, _) => screen(),
     );
   }
 

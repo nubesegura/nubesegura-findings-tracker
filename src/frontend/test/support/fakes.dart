@@ -23,10 +23,14 @@ class FakeBrowser implements Browser {
   String? pending;
   Uri? left;
   int announced = 0;
+  bool asks = false;
   final List<Uri> opened = <Uri>[];
   void Function()? elsewhere;
 
   final Map<String, Uint8List> saved = <String, Uint8List>{};
+
+  @override
+  void askBeforeLeaving({required bool ask}) => asks = ask;
 
   @override
   void saveFile(String name, Uint8List bytes) => saved[name] = bytes;
@@ -303,6 +307,16 @@ class FakeBackend {
   List<List<Object?>> scanPages = <List<Object?>>[sampleScans()];
   Map<String, Object?> detail = reopenedDetail();
 
+  /// Holds the answer of a method and path until it is completed.
+  final Map<String, Completer<void>> gates = <String, Completer<void>>{};
+
+  /// Answers used once, before the fixed ones. A status 0 is no answer.
+  final Map<String, List<(int, Object?)>> once =
+      <String, List<(int, Object?)>>{};
+
+  /// Fixed answers, by method and path.
+  final Map<String, (int, Object?)> answers = <String, (int, Object?)>{};
+
   late final http.Client client = MockClient(_handle);
 
   Iterable<http.Request> to(String path) =>
@@ -310,6 +324,16 @@ class FakeBackend {
 
   Future<http.Response> _handle(http.Request request) async {
     requests.add(request);
+    final String key = '${request.method} ${request.url.path}';
+    await gates[key]?.future;
+    final (int, Object?)? given = once[key]?.isNotEmpty ?? false
+        ? once[key]!.removeAt(0)
+        : answers[key];
+    if (given != null) {
+      if (given.$1 == 0) throw http.ClientException('offline');
+      final Object? body = given.$2;
+      return http.Response(body is String ? body : jsonEncode(body), given.$1);
+    }
     switch (request.url.path) {
       case '/oauth2/revoke':
         if (revokeFails) throw http.ClientException('offline');

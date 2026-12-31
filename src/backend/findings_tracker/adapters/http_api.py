@@ -31,7 +31,9 @@ from findings_tracker.application.read_report import (
 )
 from findings_tracker.application.read_state import ListedRepository, State
 from findings_tracker.application.receive import StoreUnavailableError
-from findings_tracker.domain.history import Status
+from findings_tracker.domain.coverage import Result
+from findings_tracker.domain.exception_record import CoverEvent
+from findings_tracker.domain.history import Event, Status
 from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, PipAuditIdentity
 from findings_tracker.domain.report import ScanOrder, Severity, Tool
 from findings_tracker.domain.repository_state import ToolStatus
@@ -51,7 +53,7 @@ _REQUEST_ERRORS: Mapping[type[Exception], tuple[int, str]] = {
 _NO_SEVERITY = "no_severity"
 # A Lambda answer admits 6 MB: a page of the list closes before this, whatever the texts of its findings.
 MAX_LIST_BYTES = 5_000_000
-_STATES = {status.value: status for status in Status}
+_FINDING_STATES: Mapping[str, Status | Result] = {each.value: each for each in (*Status, *Result)}
 _SEVERITIES = {severity.value: severity for severity in Severity}
 _TOOLS = {tool.value: tool for tool in Tool}
 _REPOSITORY_ID = r"[1-9][0-9]{0,12}"
@@ -88,7 +90,7 @@ def _signed_in(value: object) -> str | None:
         return None
 
 
-def _caller(event: object, client_id: str) -> Caller | None:
+def caller_of(event: object, client_id: str) -> Caller | None:
     """From the claims that the authorizer verified; nothing comes from headers, query or body."""
     claims = _map(event, "requestContext", "authorizer", "jwt", "claims")
     subject, name = claims.get("sub"), claims.get("cognito:username")
@@ -149,7 +151,7 @@ def serve(
     result = ""
     body: Mapping[str, object] | Download = {}
     try:
-        caller = _caller(event, client_id)
+        caller = caller_of(event, client_id)
         if caller is None:
             status = 401
         else:
@@ -196,6 +198,7 @@ def _repository(listed: ListedRepository) -> dict[str, object]:
         "name": listed.name,
         "state": listed.status.state.value,
         "open_by_severity": {s.value if s else "no_severity": open_by_severity.get(s, 0) for s in (*Severity, None)},
+        "covered": {result.value: listed.covered.get(result, 0) for result in Result},
         "tools": [_tool(status) for status in listed.status.tools],
     }
 
@@ -237,9 +240,13 @@ def findings_query(event: object) -> tuple[Filters, str | None]:
     without = query.get("severity") == _NO_SEVERITY
     if "severity" in query and not without:
         severity = _one_of(query["severity"], _SEVERITIES)
-    status = _one_of(query["state"], _STATES) if "state" in query else None
+    status = covered = None
+    if "state" in query:
+        state = _one_of(query["state"], _FINDING_STATES)
+        covered = state if isinstance(state, Result) else None
+        status = state if isinstance(state, Status) else None
     cursor = _matched(query["cursor"], _FINDING_CURSOR) if "cursor" in query else None
-    return Filters(repository, tool, severity, without, status), cursor
+    return Filters(repository, tool, severity, without, status, covered), cursor
 
 
 def scans_query(event: object) -> tuple[int | None, Tool | None, str | None]:
@@ -262,7 +269,7 @@ def report_path(event: object) -> tuple[int, Tool, ScanOrder]:
     return repository, tool, ScanOrder(*map(int, order.split("-")))
 
 
-def _finding(shown: ShownFinding) -> dict[str, object]:
+def finding_row(shown: ShownFinding) -> dict[str, object]:
     finding, identity = shown.finding, shown.finding.identity
     attributes = finding.attributes
     resource: str | None = None
@@ -282,7 +289,7 @@ def _finding(shown: ShownFinding) -> dict[str, object]:
         "rule": rule,
         "rule_name": attributes.rule_name,
         "severity": finding.severity and finding.severity.value,
-        "state": finding.status.value,
+        "state": shown.cover.type.result.value if shown.cover else finding.status.value,
         "file": file,
         "line": attributes.line,
         "resource": resource,
@@ -295,6 +302,26 @@ def _finding(shown: ShownFinding) -> dict[str, object]:
         "opened_at": _time(finding.opened_at),
         "open_since": _time(finding.open_since),
         "solved_at": _time(finding.solved_at),
+        "cover": {
+            "id": shown.cover.id,
+            "type": shown.cover.type.value,
+            "until": shown.cover.until.isoformat() if shown.cover.until else None,
+        }
+        if shown.cover
+        else None,
+        "days_left": shown.days_left,
+    }
+
+
+def _event(event: Event | CoverEvent) -> dict[str, object]:
+    """An event of a scan has its commit; one of an exception or a mark, the date that it gives."""
+    until = event.until if isinstance(event, CoverEvent) else None
+    return {
+        "type": event.type.value,
+        "at": _time(event.at),
+        "commit": None if isinstance(event, CoverEvent) else event.commit,
+        "tool_version": None if isinstance(event, CoverEvent) else event.tool_version,
+        "until": until.isoformat() if until else None,
     }
 
 
@@ -302,7 +329,7 @@ def findings_body(page: FindingPage) -> Mapping[str, object]:
     rows: list[dict[str, object]] = []
     size, following = 0, page.next
     for shown in page.findings:
-        row = _finding(shown)
+        row = finding_row(shown)
         # Written twice as JSON: the body, and then the body as a text of the answer of the function.
         size += len(json.dumps(json.dumps(row)))
         if rows and size > MAX_LIST_BYTES:
@@ -315,15 +342,13 @@ def findings_body(page: FindingPage) -> Mapping[str, object]:
 def finding_body(detail: FindingDetail) -> Mapping[str, object]:
     finding = detail.shown.finding
     identity = finding.identity
-    return _finding(detail.shown) | {
+    return finding_row(detail.shown) | {
         "identifiers": sorted(identity.identifiers) if isinstance(identity, PipAuditIdentity) else [],
         "opened_commit": finding.opened_commit,
         "solved_commit": finding.solved_commit,
         "last_seen": _time(detail.last_seen),
-        "history": [
-            {"type": e.type.value, "at": _time(e.at), "commit": e.commit, "tool_version": e.tool_version}
-            for e in detail.events
-        ],
+        "history": [_event(each) for each in detail.events],
+        "count": detail.count,
     }
 
 

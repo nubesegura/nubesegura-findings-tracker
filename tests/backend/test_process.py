@@ -406,6 +406,13 @@ def test_each_scan_keeps_how_many_findings_its_report_has(cloud: Cloud) -> None:
     assert state(cloud)["last_scan"]["M"]["findings_count"] == {"NULL": True}
 
 
+def test_the_state_keeps_the_rules_of_the_last_checkov_scan_that_was_processed(cloud: Cloud) -> None:
+    app(cloud)(event(put(cloud, 1, checkov(range(1), rules_run=["SC-B", "SC-A"]))))
+    app(cloud)(event(put(cloud, 2, b"not a gzip")))
+
+    assert state(cloud)["rules_run"]["L"] == [{"S": "SC-A"}, {"S": "SC-B"}]
+
+
 def test_a_resumed_scan_keeps_the_count_of_its_whole_report(cloud: Cloud, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(history_table, "MAX_CHANGE_ACTIONS", 4)
     app(cloud)(event(put(cloud, 1, checkov(range(4)))))
