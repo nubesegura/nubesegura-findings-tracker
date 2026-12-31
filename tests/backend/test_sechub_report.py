@@ -68,6 +68,8 @@ def test_rejected_samples(name: str, reason: Reason) -> None:
     [
         ("account_id", "demo"),
         ("region", "demo#region"),
+        ("region", "d" * 129),
+        ("control_id", "démo.1"),
         ("control_id", "demo\u200bcontrol"),
         ("resource_id", "d" * 2049),
         ("resource_id", "demo-\ud800"),
@@ -99,6 +101,28 @@ def test_a_bad_field_refuses_the_report(field: str, value: object) -> None:
 )
 def test_a_bad_header_refuses_the_report(change: dict[str, Any]) -> None:
     assert refused(json.dumps(document() | change).encode()) is Reason.NOT_VALID
+
+
+@pytest.mark.parametrize("control", ["EC2.2", "CloudFront.13"])
+def test_real_regions_and_controls_are_read(control: str) -> None:
+    loaded = document()
+    loaded["findings"][0] |= {"region": "us-east-1", "control_id": control}
+    row = report.parse_detail(json.dumps(loaded).encode(), first()).rows[0]
+    assert (row.region, row.control_id) == ("us-east-1", control)
+
+
+@pytest.mark.parametrize("piece", [b"{},", b"[],"])
+def test_too_many_values_are_refused_before_the_json_is_built(monkeypatch: pytest.MonkeyPatch, piece: bytes) -> None:
+    def not_reached(data: bytes) -> object:
+        raise AssertionError("the document was built")
+
+    listed = first()
+    monkeypatch.setattr(report, "load_json", not_reached)
+    data = b'{"findings":[' + piece * (report.MAX_DETAIL_VALUES // 2) + piece + b"0]}"
+    assert len(data) < report.MAX_DETAIL_BYTES
+    with pytest.raises(SechubError) as error:
+        report.parse_detail(data, listed)
+    assert error.value.reason is Reason.TOO_LARGE
 
 
 def test_a_missing_field_and_a_large_file_are_refused() -> None:

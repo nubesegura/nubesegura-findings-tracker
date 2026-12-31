@@ -127,7 +127,7 @@ class Cloud:
 
 @pytest.fixture
 def cloud(monkeypatch: pytest.MonkeyPatch) -> Iterator[Cloud]:
-    for name in ("AWS_ACCESS_KEY_ID", "AWS_LEAKY_MESSAGE_ACCESS_KEY"):
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
         monkeypatch.setenv(name, "testing")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-2")
     with mock_aws():
@@ -180,6 +180,32 @@ def test_a_reading_stopped_at_any_write_ends_as_one_that_did_not_stop(
             assert cloud.store.finding(finding.finding_id)
         cloud.read()
         assert (cloud.history(), cloud.accounts(), cloud.store.source().last_run_id) == expected, stop
+
+
+def test_more_accounts_than_one_transaction_holds_survive_a_stop(cloud: Cloud) -> None:
+    loaded = json.loads((SAMPLES / "day1.json").read_bytes())
+    ids = [f"{number:012}" for number in range(1, 96)]
+    loaded["findings"] = [loaded["findings"][0] | {"account_id": account} for account in ids]
+    loaded["coverage"] = [loaded["coverage"][0] | {"account_id": account} for account in ids]
+    cloud.put(sechub_reports.LIST_KEY, listing(R1, R2))
+    second = loaded | {"run_id": R2, "generated_at": "2026-01-02T11:00:05Z"}
+    cloud.put(key(R1), json.dumps(loaded).encode())
+    cloud.put(key(R2), json.dumps(second).encode())
+    clean = Hooked(cloud.table)
+    cloud.read(clean)
+    expected = cloud.accounts(), sorted(finding[0] for finding in cloud.history().values())
+    assert len(expected[0]) == len(ids)
+    cloud.reset()
+
+    def before(number: int) -> None:
+        if number == clean.writes:  # between the two transactions of the closing of the second report
+            raise aws_error("InternalServerError", 500)
+
+    cloud.fails(Hooked(cloud.table, before))
+    assert cloud.store.source().pending == R2
+    cloud.read()
+    assert (cloud.accounts(), sorted(finding[0] for finding in cloud.history().values())) == expected
+    assert cloud.store.source().pending is None
 
 
 def test_a_new_account_is_never_shown_without_its_open_findings(cloud: Cloud, small_transactions: None) -> None:

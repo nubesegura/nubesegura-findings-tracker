@@ -16,6 +16,9 @@ SCHEMA_VERSION = 1
 # The reader checks them before and while it reads a body; the parsers check them again.
 MAX_LIST_BYTES = 2 * 1024 * 1024
 MAX_DETAIL_BYTES = 20 * 1024 * 1024
+# Objects, lists and separators, counted before the JSON is built: a small file of empty objects can take more memory
+# than the function has. A row of a report has fewer than twenty.
+MAX_DETAIL_VALUES = 700_000
 LINK_PREFIX = "https://docs.aws.amazon.com/"
 # How far in the future the date of a listed report can be: the clocks of two accounts, nothing more.
 CLOCK_SKEW = timedelta(minutes=10)
@@ -130,16 +133,6 @@ class _Matching(Text):
 
 
 @dataclass(frozen=True)
-class _Plain(Text):
-    """A part of the identity of a finding: without hidden characters and without the separator of its key."""
-
-    def check(self, value: object, path: str) -> None:
-        super().check(value, path)
-        if clean(str(value)) != value or "#" in str(value):
-            raise ShapeError(path)
-
-
-@dataclass(frozen=True)
 class _Nullable(Text):
     """`null`, or what `inner` admits."""
 
@@ -160,7 +153,8 @@ _RUN_ID = _Matching(max_length=25, pattern=r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
 _DATE = _Matching(max_length=10, pattern=_DATE_FORM)
 _TIME = _Matching(max_length=40, pattern=_TIME_FORM)
 _ACCOUNT = _Matching(max_length=12, pattern=r"[0-9]{12}")
-_KEY_PART = _Plain(max_length=256, forbidden=_SURROGATE)
+# Printable ASCII without `#`, the separator of the key of a finding, which DynamoDB limits in bytes.
+_KEY_PART = _Matching(max_length=128, pattern=r"[ !\"\x24-\x7e]+")
 _BOOLEAN = Choice((False, True))
 _SEVERITY = Choice(tuple(each.value for each in SechubSeverity))
 _STATES = tuple(each.value for each in RowState)
@@ -217,7 +211,7 @@ _DETAIL = Record(
 
 def _document(data: bytes, max_bytes: int) -> Mapping[str, Any]:
     """The object of a file, once its size and its version are known: another version can have other fields."""
-    if len(data) > max_bytes:
+    if len(data) > max_bytes or sum(map(data.count, (b"{", b"[", b","))) > MAX_DETAIL_VALUES:
         raise SechubError(Reason.TOO_LARGE)
     try:
         loaded = load_json(data)

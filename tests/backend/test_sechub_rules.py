@@ -305,6 +305,13 @@ def test_controls_not_evaluated_and_accounts_that_left() -> None:
     assert stored(report, (known,))[0].ref == "demo-kept"
 
 
+def test_a_control_that_left_security_hub_proves_nothing() -> None:
+    history = History()
+    history.read(1, row(F))
+    report = DetailReport("run-02", day(2), (row(C, resource="demo-other"),), (covered(C, missing=True),))
+    assert rules.proven_controls(report) == frozenset()
+
+
 def test_a_name_that_is_the_number_is_not_shown() -> None:
     account = accounts.Account(ACCOUNT, ACCOUNT, "demo-ref", day(1), 0)
     assert (account.shown_name, account.id_ending) == (None, "0000")

@@ -219,6 +219,9 @@ def proven_controls(report: DetailReport) -> frozenset[tuple[str, str, str]]:
         rows.setdefault((row.account_id, row.region, row.control_id), []).append(row)
     proven = set()
     for covered in report.coverage:
+        # A control that left Security Hub proves nothing, whatever state its memory has.
+        if covered.missing:
+            continue
         key = covered.account_id, covered.region, covered.control_id
         state = covered.state
         of_key = rows.get(key, [])
