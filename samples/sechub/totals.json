@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "run_id": "20260104T110000Z-00000004",
+  "generated_at": "2026-01-04T11:00:05Z",
+  "recording_checked": true,
+  "compared": true,
+  "comparison_incomplete": false,
+  "failures": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "informational": 0
+  },
+  "controls": [],
+  "trend": [],
+  "reports": [
+    {
+      "date": "2026-01-01",
+      "run_id": "20260101T110000Z-00000001"
+    },
+    {
+      "date": "2026-01-02",
+      "run_id": "20260102T110000Z-00000002"
+    },
+    {
+      "date": "2026-01-03",
+      "run_id": "20260103T110000Z-00000003"
+    },
+    {
+      "date": "2026-01-04",
+      "run_id": "20260104T110000Z-00000004"
+    }
+  ]
+}

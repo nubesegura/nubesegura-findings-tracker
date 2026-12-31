@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "20260101T110000Z-00000001",
+  "generated_at": "2026-01-01T11:00:05Z",
+  "recording_checked": true,
+  "compared": true,
+  "comparison_incomplete": false,
+  "failures": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "informational": 0
+  },
+  "controls": [],
+  "trend": [],
+  "reports": [
+    {
+      "date": "2026-01-01",
+      "run_id": "demo"
+    }
+  ]
+}

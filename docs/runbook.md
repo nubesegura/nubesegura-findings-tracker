@@ -157,7 +157,7 @@ The run stops, and nothing is executed, on:
   distribution, an API or its domain name. Reverting the templates of the own address removes a domain name: go back by
   stage instead;
 - a deletion of an audit log group (reception, its access log, portal access log, `state`, `findings`, `report`,
-  `exceptions`, `pipeline`);
+  `exceptions`, `pipeline`, Security Hub reader);
 - a change set with no changes listed, or one that cannot be read.
 
 A possible replacement that only comes from a value of another resource (usual for the permissions of a function when
@@ -204,12 +204,12 @@ when a working stack is deleted. Their names are fixed, so one that is left behi
 #### Import after the stack was deleted
 
 1. Make a copy of `templates/core.yaml`, outside the repository, with only the parameters and these resources:
-   `HistoryTable`, `ExceptionsTable`, `AccessLogBucket`, `AccessLogBucketPolicy`, `ReportsBucket`,
-   `ReportsBucketPolicy`, `IngestLogGroup`, `IngestAccessLogGroup` and `PipelineLogGroup`, without `Transform`. From
-   `ReportsBucket` and `ExceptionsTable` remove `DependsOn`, from `ReportsBucket` also `NotificationConfiguration`,
-   and remove the outputs.
-2. Create a change set of type `IMPORT` for `stk-useast2-fndtrack-core-org` with the identifiers: the two table names,
-   the two bucket names (also for their policies) and the three log group names. Read it and execute it.
+   `HistoryTable`, `ExceptionsTable`, `SechubTable`, `AccessLogBucket`, `AccessLogBucketPolicy`, `ReportsBucket`,
+   `ReportsBucketPolicy`, `IngestLogGroup`, `IngestAccessLogGroup`, `PipelineLogGroup` and `SechubLogGroup`, without
+   `Transform`. From `ReportsBucket`, `ExceptionsTable` and `SechubTable` remove `DependsOn`, from `ReportsBucket` also
+   `NotificationConfiguration`, and remove the outputs.
+2. Create a change set of type `IMPORT` for `stk-useast2-fndtrack-core-org` with the identifiers: the three table
+   names, the two bucket names (also for their policies) and the four log group names. Read it and execute it.
 3. Run `deploy` and `apply`: they add the rest and connect the bucket to the processing function.
 
 **Before the edge stack is deleted**, take the site back to the stage `prepare` ("Own address"): CloudFront holds its
@@ -411,6 +411,16 @@ the next attempt fails with "already exists". The owner approves these steps:
 2. `aws dynamodb update-table --table-name tb-useast2-fndtrack-exceptions-org --no-deletion-protection-enabled`
 3. `aws dynamodb delete-table --table-name tb-useast2-fndtrack-exceptions-org`
 4. Delete any other empty leftover of the failed attempt with a fixed name (log groups), then `deploy` and `apply`.
+
+### Table of Security Hub left behind after a failed deployment
+
+`tb-useast2-fndtrack-sechub-org` has deletion protection too and is created last: a deployment that fails after it
+exists can leave it empty, and the next attempt fails with "already exists". Follow the steps above with this table. Its
+log group `/aws/lambda/fnc-useast2-fndtrack-sechub-org` is one of the leftovers of step 4.
+
+A revert that keeps this table must also take `SechubFunction`, `SechubFunctionEventInvokeConfig` and
+`SechubDeadLetterQueuePolicy` out of its `DependsOn`. A table restored from point-in-time recovery has no resource
+policy, point-in-time recovery, deletion protection or tags: add them before using it.
 
 ### Restore of the table of exceptions
 

@@ -174,6 +174,7 @@ def test_a_replacement_or_the_loss_of_data_stops_both_steps(tmp_path: Path) -> N
         [change("ReportLogGroup", LOGS, "Remove", "")],
         [change("ExceptionsLogGroup", LOGS, "Remove", "")],
         [change("PipelineLogGroup", LOGS, "Remove", "")],
+        [change("SechubLogGroup", LOGS, "Remove", "")],
         [change("Reports", "AWS::S3::Bucket", replacement="Conditional")],
         [change("Policy", "AWS::S3::BucketPolicy", "Remove", "")],
         [change("Queue", "AWS::SQS::Queue", replacement="True")],

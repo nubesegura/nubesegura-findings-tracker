@@ -120,7 +120,7 @@ review() {
     fi
     if [[ $replacement == True ]] ||
       [[ $replacement == Conditional && (-n $named || $dynamic != true) ]] ||
-      [[ $action == Remove && (-n $named || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report|Exceptions|Pipeline)LogGroup$) ]]; then
+      [[ $action == Remove && (-n $named || $id =~ ^(Ingest|IngestAccess|PortalAccess|State|Findings|Report|Exceptions|Pipeline|Sechub)LogGroup$) ]]; then
       flag="**BLOCKED**" && blocked=$((blocked + 1))
     fi
     say "| $id | $type | $action | $replacement | $flag |"
