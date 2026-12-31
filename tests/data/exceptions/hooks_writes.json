@@ -1,0 +1,128 @@
+{
+  "register": {
+    "status": 201,
+    "body": {
+      "id": "h8bdb9c6616503237065474cf6c5a6252",
+      "type": "hook",
+      "state": "in_force",
+      "version": "d2369f34dd7335b184dd49d2135f7c01",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-S3-005#SampleBucketPolicy",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-S3-005",
+        "logical_id": "SampleBucketPolicy"
+      },
+      "last_day": "2030-02-15",
+      "days_left": 25,
+      "reason": "No fixed version yet.",
+      "created_at": "2030-01-21T12:00:00+00:00",
+      "created_by": "sample",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false,
+      "notice": "sent"
+    }
+  },
+  "change": {
+    "status": 200,
+    "body": {
+      "id": "h8bdb9c6616503237065474cf6c5a6252",
+      "type": "hook",
+      "state": "in_force",
+      "version": "ade45bacf96db94891c482c218803625",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-S3-005#SampleBucketPolicy",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-S3-005",
+        "logical_id": "SampleBucketPolicy"
+      },
+      "last_day": "2030-02-25",
+      "days_left": 35,
+      "reason": "No fixed version yet.",
+      "created_at": "2030-01-21T12:00:00+00:00",
+      "created_by": "sample",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false,
+      "notice": "sent"
+    }
+  },
+  "withdraw": {
+    "status": 200,
+    "body": {
+      "id": "h8bdb9c6616503237065474cf6c5a6252",
+      "type": "hook",
+      "state": "withdrawn",
+      "version": "ade45bacf96db94891c482c218803625",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-S3-005#SampleBucketPolicy",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-S3-005",
+        "logical_id": "SampleBucketPolicy"
+      },
+      "last_day": "2030-02-25",
+      "days_left": null,
+      "reason": "No fixed version yet.",
+      "created_at": "2030-01-21T12:00:00+00:00",
+      "created_by": "sample",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false,
+      "notice": "sent"
+    }
+  },
+  "register_nested": {
+    "status": 201,
+    "body": {
+      "id": "h9f81460805dd7f7096762ee021599f30",
+      "type": "hook",
+      "state": "in_force",
+      "version": "d2369f34dd7335b184dd49d2135f7c01",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#parent-Child-1A2B3C4D5E6F#SC-AWS-S3-005#SampleBucketPolicy",
+        "region": "us-east-2",
+        "stack_name": "parent-Child-1A2B3C4D5E6F",
+        "control": "SC-AWS-S3-005",
+        "logical_id": "SampleBucketPolicy"
+      },
+      "last_day": "2030-02-15",
+      "days_left": 25,
+      "reason": "No fixed version yet.",
+      "created_at": "2030-01-21T12:00:00+00:00",
+      "created_by": "sample",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false,
+      "notice": "sent",
+      "warning": "nested_stack_name"
+    }
+  },
+  "duplicate_not_valid": {
+    "status": 409,
+    "body": {
+      "code": "duplicate",
+      "id": "h8bdb9c6616503237065474cf6c5a6252",
+      "last_day": "2030-07-21",
+      "state": "not_valid"
+    }
+  }
+}

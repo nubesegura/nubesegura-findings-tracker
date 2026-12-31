@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/exception_rules.dart';
 import '../api/exceptions.dart';
 import '../api/findings.dart';
+import '../api/hook_registration.dart';
 import '../api/writes.dart';
 import '../app/app_theme.dart';
 import '../l10n/app_localizations.dart';
@@ -20,6 +21,14 @@ String problemText(AppLocalizations l10n, String field, Problem problem) {
   return switch ((field, problem)) {
     ('finding', _) => l10n.notAFinding,
     ('confirmed_not_real', _) => l10n.confirmNotReal,
+    ('account_id', Problem.required) => l10n.errorAccountRequired,
+    ('account_id', Problem.alreadyListed) => l10n.errorAccountListed,
+    ('account_id', _) => l10n.errorAccount,
+    ('region', Problem.required) => l10n.errorRegion,
+    ('region', Problem.tooMany) => l10n.errorCombinations(maxCombinations),
+    ('stack_name', Problem.format) => l10n.errorStack,
+    ('logical_id', Problem.format) => l10n.errorLogicalId,
+    ('control', Problem.required) ||
     ('repository_id' || 'type', _) ||
     ('rule', Problem.required) => l10n.errorChoose,
     ('reason', Problem.multiline) => l10n.errorReasonLine,
@@ -46,6 +55,11 @@ String namedProblem(AppLocalizations l10n, String field, Problem problem) {
     'rule' => l10n.rule,
     'branch' => l10n.branch,
     'resource' => l10n.resource,
+    'control' => l10n.control,
+    'account_id' => l10n.awsAccount,
+    'region' => l10n.region,
+    'stack_name' => l10n.stackName,
+    'logical_id' => l10n.logicalId,
     'last_day' => l10n.lastDay,
     'reason' => l10n.reason,
     _ => null,
@@ -370,6 +384,7 @@ class TextEntry extends StatefulWidget {
     this.suffix,
     this.minLines,
     this.focusNode,
+    this.onSubmitted,
   });
 
   final String value;
@@ -384,6 +399,9 @@ class TextEntry extends StatefulWidget {
   /// Set for a field that grows with its text.
   final int? minLines;
   final FocusNode? focusNode;
+
+  /// What Enter does.
+  final VoidCallback? onSubmitted;
 
   @override
   State<TextEntry> createState() => _TextEntryState();
@@ -414,6 +432,8 @@ class _TextEntryState extends State<TextEntry> {
         controller: _controller,
         focusNode: widget.focusNode,
         onChanged: widget.onChanged,
+        // Enter does not take the focus away.
+        onEditingComplete: widget.onSubmitted,
         minLines: widget.minLines,
         maxLines: widget.minLines == null ? 1 : widget.minLines! + 3,
         enableSuggestions: false,
@@ -552,24 +572,31 @@ class LastDayEntry extends StatelessWidget {
 }
 
 /// Whether to leave a form with data that is not saved anywhere.
-Future<bool> confirmDiscard(BuildContext context) async {
+Future<bool> confirmDiscard(
+  BuildContext context, {
+  String? title,
+  String? message,
+  String? leave,
+  String? stay,
+}) async {
   // A second attempt to leave while the question is open changes nothing.
   if (ModalRoute.of(context)?.isCurrent == false) return false;
   final AppLocalizations l10n = AppLocalizations.of(context);
   final bool? discard = await showDialog<bool>(
     context: context,
     builder: (BuildContext context) => AlertDialog(
-      title: Text(l10n.discardTitle),
-      content: Text(l10n.discardMessage),
+      scrollable: true,
+      title: Text(title ?? l10n.discardTitle),
+      content: Text(message ?? l10n.discardMessage),
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.pop(context, true),
-          child: Text(l10n.discard),
+          child: Text(leave ?? l10n.discard),
         ),
         FilledButton(
           autofocus: true,
           onPressed: () => Navigator.pop(context, false),
-          child: Text(l10n.keepEditing),
+          child: Text(stay ?? l10n.keepEditing),
         ),
       ],
     ),

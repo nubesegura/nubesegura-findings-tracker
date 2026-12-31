@@ -10,6 +10,7 @@ from findings_tracker.application.read_exceptions import (
     ExceptionList,
     FormData,
     ShownException,
+    ShownHook,
 )
 from findings_tracker.application.read_report import InvalidParameterError
 from findings_tracker.domain.coverage import values_of
@@ -27,8 +28,39 @@ def exception_path(event: object) -> str:
     return value
 
 
-def exception_body(shown: ShownException) -> dict[str, object]:
-    """The entry, the same in every answer."""
+def _hook_body(shown: ShownHook) -> dict[str, object]:
+    record, key = shown.record, shown.key
+    return {
+        "id": record.id,
+        "type": record.type.value,
+        "state": shown.state.value,
+        "version": record.version,
+        "repository_id": None,
+        "repository": None,
+        "scope": {
+            "account_id": record.account_id,
+            "exception_key": record.exception_key,
+            "region": key.region if key else None,
+            "stack_name": key.stack_name if key else None,
+            "control": key.control if key else None,
+            "logical_id": key.logical_id if key else None,
+        },
+        "last_day": record.last_day.isoformat() if record.last_day else None,
+        "days_left": shown.days_left,
+        "reason": record.text("reason"),
+        "created_at": record.created_at.isoformat() if record.created_at else None,
+        "created_by": record.text("created_by"),
+        "updated_at": None,
+        "updated_by": None,
+        "findings_count": None,
+        "pipeline_uses_it": False,
+    }
+
+
+def exception_body(shown: ShownException | ShownHook) -> dict[str, object]:
+    """The entry, with the same fields in every answer."""
+    if isinstance(shown, ShownHook):
+        return _hook_body(shown)
     record = shown.record
     return {
         "id": record.id,
@@ -50,10 +82,11 @@ def exception_body(shown: ShownException) -> dict[str, object]:
     }
 
 
-def exceptions_body(listed: ExceptionList, hooks: str) -> Mapping[str, object]:
+def exceptions_body(listed: ExceptionList) -> Mapping[str, object]:
     return {
         "generated_at": listed.at.isoformat(),
-        "hooks": hooks,
+        "hooks": listed.hooks,
+        "hooks_writable": listed.hooks_writable,
         "exceptions": [exception_body(each) for each in listed.exceptions],
     }
 

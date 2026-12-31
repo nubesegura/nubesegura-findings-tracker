@@ -16,10 +16,13 @@ final class WriteDone extends WriteOutcome {
 
 /// An equal one is in force.
 final class WriteDuplicate extends WriteOutcome {
-  const WriteDuplicate(this.id, this.lastDay);
+  const WriteDuplicate(this.id, this.lastDay, {this.ignored = false});
 
   final String id;
   final String? lastDay;
+
+  /// The equal record is one that the hooks do not use: it cannot be changed.
+  final bool ignored;
 }
 
 /// The shown version is old; these are the present values.
@@ -102,6 +105,7 @@ WriteDuplicate _duplicate(Map<String, Object?> json) {
   return WriteDuplicate(
     _id(json['id']),
     lastDay is String && parseDay(lastDay) != null ? lastDay : null,
+    ignored: json['state'] == 'not_valid',
   );
 }
 

@@ -1,9 +1,11 @@
 """The settings of the functions, checked at cold start."""
 
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
+from findings_tracker.domain.hook_exceptions import CatalogError, HookControl, load_controls
 from findings_tracker.domain.registry import Registry, RegistryError, load_registry
 
 
@@ -40,3 +42,29 @@ def private_names_of(environ: Mapping[str, str]) -> Mapping[int, str]:
         return {int(repository_id): name for repository_id, name in loaded.items()}
     except ValueError:
         raise ConfigurationError(variable) from None
+
+
+_TABLE_ARN = r"arn:[a-z-]+:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9._-]{3,255}"
+
+
+def hooks_table_of(environ: Mapping[str, str], modes: Collection[str]) -> str | None:
+    """The complete ARN of the table of the hooks, or `None` while their exceptions are off. `modes` are the values of
+    `HOOKS_EXCEPTIONS` that turn them on for this function."""
+    mode = environ.get("HOOKS_EXCEPTIONS", "")
+    if mode in ("", "off"):
+        return None
+    if mode not in modes:
+        raise ConfigurationError("HOOKS_EXCEPTIONS")
+    table = required(environ, "HOOKS_TABLE")
+    if not re.fullmatch(_TABLE_ARN, table):
+        raise ConfigurationError("HOOKS_TABLE")
+    return table
+
+
+def hook_controls_of(environ: Mapping[str, str]) -> Mapping[str, HookControl]:
+    """The controls of the hooks, from the file that the layer carries next to the list of repositories."""
+    path = Path(required(environ, "REGISTRY_FILE")).with_name("hook-controls.json")
+    try:
+        return load_controls(path.read_bytes())
+    except OSError, CatalogError:
+        raise ConfigurationError("hook-controls.json") from None

@@ -8,6 +8,14 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from findings_tracker.domain.exception_record import RecordType
+from findings_tracker.domain.hook_exceptions import (
+    LOGICAL_ID,
+    STACK_NAME,
+    STACK_SET_INSTANCE,
+    HookControl,
+    KeyParts,
+    hook_id,
+)
 from findings_tracker.domain.identity import (
     CheckovIdentity,
     GitleaksIdentity,
@@ -34,6 +42,12 @@ _BRANCH = r"\*|[A-Za-z0-9._/@+#-]{1,255}"
 _RESOURCE = r"(?! *$)[\x20-\x7e]{1,512}"
 _FINDING_ID = r"[0-9a-f]{32}"
 _VERSION = r"[1-9][0-9]{0,8}"
+_HOOK_VERSION = r"[0-9a-f]{32}"
+_HOOK_FIELDS = ("type", "account_id", "region", "stack_name", "control", "logical_id", "last_day", "reason")
+_ACCOUNT_ID = r"[0-9]{12}"
+_REGION = r"[a-z]{2}(-[a-z]+)+-[0-9]"
+# What a key of the table admits.
+_MAX_KEY_LENGTH = 1024
 
 _LINE_BREAKS = frozenset("\n\v\f\r\x85\u2028\u2029")
 _JOINER = "\u200d"
@@ -342,3 +356,85 @@ def mark(body: Mapping[str, object]) -> MarkRequest:
         problems["finding"] = None if scanned else "format"
     _refuse(problems)
     return MarkRequest(RecordType(str(kind)), reason, None if scanned else str(finding_id), scanned, confirmed is True)
+
+
+@dataclass(frozen=True)
+class HookRegistration:
+    account_id: str
+    key: KeyParts
+    last_day: date
+    reason: str
+
+
+@dataclass(frozen=True)
+class HookChange:
+    """What a change or a withdrawal of a hook exception names; only a change has `last_day` and `reason`."""
+
+    version: str
+    account_id: str
+    exception_key: str
+    last_day: date = date.min
+    reason: str = ""
+
+
+def hook_registration(body: Mapping[str, object], controls: Mapping[str, HookControl], today: date) -> HookRegistration:
+    control_id = body.get("control")
+    control = controls.get(control_id) if isinstance(control_id, str) else None
+    problems: dict[str, str | None] = {
+        "body": _unknown(body, _HOOK_FIELDS),
+        "account_id": _scope_problem(body.get("account_id"), _ACCOUNT_ID),
+        "region": _scope_problem(body.get("region"), _REGION),
+        "stack_name": _scope_problem(body.get("stack_name"), STACK_NAME),
+        "control": _text_problem(control_id) or (None if control else "not_in_catalog"),
+        "last_day": _date_problem(body.get("last_day"), today),
+    }
+    reason, problems["reason"] = _reason(body.get("reason"))
+    if control:
+        problems["region"] = problems["region"] or (None if body["region"] in control.regions else "not_in_catalog")
+        if not control.whole_stack:
+            problems["logical_id"] = _scope_problem(body.get("logical_id"), LOGICAL_ID)
+        elif "logical_id" in body:
+            problems["logical_id"] = "format"
+    _refuse(problems)
+    assert control  # noqa: S101 - without it there is a problem
+    name = str(body["stack_name"])
+    instance = re.fullmatch(STACK_SET_INSTANCE, name)
+    logical_id = None if control.whole_stack else str(body["logical_id"])
+    key = KeyParts(str(body["region"]), instance[1] if instance else name, control.control_id, logical_id)
+    return HookRegistration(str(body["account_id"]), key, date.fromisoformat(str(body["last_day"])), reason)
+
+
+def _hook_scope(body: Mapping[str, object], record_id: str) -> tuple[str, str]:
+    """The two keys of the item, which must be those of the address."""
+    scope = body.get("scope")
+    if isinstance(scope, dict) and set(scope) == {"account_id", "exception_key"}:
+        account_id, exception_key = scope["account_id"], scope["exception_key"]
+        texts = all(isinstance(each, str) and 0 < len(each) <= _MAX_KEY_LENGTH for each in (account_id, exception_key))
+        if texts and hook_id(account_id, exception_key) == record_id:
+            return account_id, exception_key
+    raise InvalidRegistrationError({"scope": "format"})
+
+
+def hook_change(body: Mapping[str, object], record_id: str, today: date) -> HookChange:
+    reason, reason_problem = _reason(body.get("reason"))
+    _refuse(
+        {
+            "body": _unknown(body, ("version", "last_day", "reason", "scope")),
+            "version": _form_problem(body.get("version"), _HOOK_VERSION),
+            "last_day": _date_problem(body.get("last_day"), today),
+            "reason": reason_problem,
+        }
+    )
+    account_id, exception_key = _hook_scope(body, record_id)
+    last_day = date.fromisoformat(str(body["last_day"]))
+    return HookChange(str(body["version"]), account_id, exception_key, last_day, reason)
+
+
+def hook_withdrawal(body: Mapping[str, object], record_id: str) -> HookChange:
+    _refuse(
+        {
+            "body": _unknown(body, ("version", "scope")),
+            "version": _form_problem(body.get("version"), _HOOK_VERSION),
+        }
+    )
+    return HookChange(str(body["version"]), *_hook_scope(body, record_id))

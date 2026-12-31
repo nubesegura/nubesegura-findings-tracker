@@ -15,6 +15,9 @@ enum Problem {
   hiddenCharacter('hidden_character'),
   tooShort('too_short'),
   tooLong('too_long'),
+
+  /// Only of the site: an account that was added before.
+  alreadyListed('already_listed'),
   tooMany('too_many');
 
   const Problem(this.wire);

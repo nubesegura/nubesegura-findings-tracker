@@ -1,0 +1,95 @@
+{
+  "commit": "1e5fdbc059229dbccea713720acbf092637772ef",
+  "controls": [
+    {
+      "id": "SC-AWS-CLOUDFRONT-002",
+      "title": "CloudFront distributions should not point to non-existent S3 origins",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-CLOUDFRONT-003",
+      "title": "CloudFront distributions should have the web ACL of the organization",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-EKS-002",
+      "title": "EKS clusters should run a Kubernetes version in standard support",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-EKS-003",
+      "title": "EKS node groups should run a Kubernetes version in standard support",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-LAMBDA-002",
+      "title": "Lambda functions in a VPC should use at least two availability zones",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-RDS-003",
+      "title": "RDS instances should not be deployed in public subnets",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-S3-005",
+      "title": "S3 bucket policies should restrict access to other AWS accounts",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": false
+    },
+    {
+      "id": "SC-AWS-TAG-001",
+      "title": "Stacks should carry the repo-name tag",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": true
+    },
+    {
+      "id": "SC-AWS-TAG-002",
+      "title": "Stacks should carry the project-name tag",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-2"
+      ],
+      "whole_stack": true
+    }
+  ]
+}

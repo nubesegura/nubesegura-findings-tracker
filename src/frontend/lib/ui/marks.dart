@@ -18,6 +18,7 @@ String formatDate(DateTime at) => DateFormat('d MMM y').format(at);
 String longDate(String date) => formatDate(parseDay(date)!);
 
 String typeLabel(AppLocalizations l10n, ExceptionType type) => switch (type) {
+  ExceptionType.hook => l10n.typeHook,
   ExceptionType.checkov => l10n.typeCheckov,
   ExceptionType.software => l10n.typeSoftware,
   ExceptionType.falsePositive => l10n.typeFalsePositive,

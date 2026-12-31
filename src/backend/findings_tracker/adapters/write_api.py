@@ -27,6 +27,8 @@ from findings_tracker.domain.registration import InvalidRegistrationError
 
 MAX_BODY_BYTES = 8192
 _RECORD_ID = r"[0-9a-f]{32}"
+# The exception of a hook starts with `h`.
+_HOOK_OR_RECORD_ID = rf"h?{_RECORD_ID}"
 
 
 class _Refused(Exception):
@@ -68,16 +70,18 @@ def reference_of(event: object) -> object:
     return context.get("requestId") if isinstance(context, dict) else None
 
 
-def record_path(event: object) -> str:
+def record_path(event: object, *, hooks: bool = False) -> str:
+    """With `hooks`, the route also serves the exceptions of the hooks."""
     path = event.get("pathParameters") if isinstance(event, dict) else None
     value = path.get("id") if isinstance(path, dict) else None
-    if not isinstance(value, str) or not re.fullmatch(_RECORD_ID, value):
+    if not isinstance(value, str) or not re.fullmatch(_HOOK_OR_RECORD_ID if hooks else _RECORD_ID, value):
         raise NotFoundError
     return value
 
 
 def written_body(written: Written) -> Mapping[str, object]:
-    return exception_body(written.shown) | {"notice": "sent" if written.notice_sent else "not_sent"}
+    body = exception_body(written.shown) | {"notice": "sent" if written.notice_sent else "not_sent"}
+    return body | ({"warning": written.warning} if written.warning else {})
 
 
 def reviewed_body(reviewed: Reviewed) -> Mapping[str, object]:
@@ -126,6 +130,8 @@ def serve_write(
         status, result = 409, "duplicate"
         last_day = error.record.last_day
         body = {"code": result, "id": error.record.id, "last_day": last_day.isoformat() if last_day else None}
+        if error.state:
+            body["state"] = error.state.value
     except ChangedError as error:
         status, result = 409, "changed"
         body = {"code": result, "exception": exception_body(error.present)}

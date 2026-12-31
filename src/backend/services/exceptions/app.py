@@ -9,6 +9,7 @@ from findings_tracker.adapters import (
     exceptions_audit,
     exceptions_table,
     findings_reader,
+    hooks_table,
     identity_store,
     state_reader,
 )
@@ -22,10 +23,19 @@ from findings_tracker.application.manage_exceptions import (
     Notice,
     Store,
 )
+from findings_tracker.application.manage_hooks import HookStore, ManageHooks
 from findings_tracker.application.read_findings import Findings, ReadFindings
 from findings_tracker.application.read_report import NotFoundError
 from findings_tracker.config.logs import configure_logging
-from findings_tracker.config.settings import ConfigurationError, private_names_of, registry_of, required
+from findings_tracker.config.settings import (
+    ConfigurationError,
+    hook_controls_of,
+    hooks_table_of,
+    private_names_of,
+    registry_of,
+    required,
+)
+from findings_tracker.domain.hook_exceptions import ID_PREFIX, HookType
 
 # The route of the access record, by the route of the API.
 ROUTES = {
@@ -48,6 +58,7 @@ def build(
     audit: AuditWriter | None = None,
     notice: Notice | None = None,
     clock: Callable[[], datetime] | None = None,
+    hooks: HookStore | None = None,
 ) -> App:
     """Wire the function at cold start; with a wrong configuration it answers 503 and nothing else."""
     log = configure_logging("exceptions")
@@ -62,6 +73,8 @@ def build(
         topic = required(environ, "ALERTS_TOPIC_ARN")
         registry = registry_of(environ)
         private_names = private_names_of(environ)
+        hooks_name = hooks_table_of(environ, ("write",))
+        controls = hook_controls_of(environ) if hooks_name else {}
     except ConfigurationError as error:
         log.error("configuration_error", extra={"variable": error.variable})
 
@@ -78,6 +91,19 @@ def build(
     notice = notice or change_notice.TopicNotice(change_notice.create_client(), topic)
     now = clock or (lambda: datetime.now(UTC))
     read = ReadFindings(registry, findings, store, private_names, now)
+
+    def new_id() -> str:
+        return secrets.token_hex(16)
+
+    def report(event: str) -> None:
+        log.error(event)
+
+    manage_hooks: ManageHooks | None = None
+    if hooks_name:
+        hooks = hooks or hooks_table.HooksWriter(
+            state_reader.create_client(), hooks_name, exceptions_table.create_write_client()
+        )
+        manage_hooks = ManageHooks(hooks, controls, writer, notice, now, new_id, report)
     manage = ManageExceptions(
         registry,
         store,
@@ -87,8 +113,8 @@ def build(
         writer,
         notice,
         now,
-        lambda: secrets.token_hex(16),
-        lambda event: log.error(event),
+        new_id,
+        report,
     )
     authorizer = Authorizer(directory, group_id)
 
@@ -106,12 +132,15 @@ def build(
             if route == "review":
                 return 200, reviewed_body(manage.review(body, actor))
             if route == "register":
-                written = manage.register(body, actor, remaining)
+                of_hook = manage_hooks is not None and body.get("type") == HookType.HOOK.value
+                register = manage_hooks.register if manage_hooks and of_hook else manage.register
+                written = register(body, actor, remaining)
             elif route == "mark":
                 written = manage.mark(body, actor, remaining)
             elif route in ("change", "withdraw", "undo"):
-                operation = getattr(manage, route)
-                written = operation(record_path(event), body, actor, remaining)
+                record_id = record_path(event, hooks=manage_hooks is not None and route != "undo")
+                owner = manage_hooks if record_id.startswith(ID_PREFIX) else manage
+                written = getattr(owner, route)(record_id, body, actor, remaining)
             else:
                 raise NotFoundError
             about.update(type=written.shown.record.type.value, id=written.shown.record.id)

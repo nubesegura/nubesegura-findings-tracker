@@ -10,6 +10,7 @@ import 'json.dart';
 import 'state.dart';
 
 enum ExceptionType {
+  hook('hook'),
   checkov('checkov'),
   software('software'),
   falsePositive('false_positive'),
@@ -23,10 +24,11 @@ enum ExceptionType {
   bool get isMark => this == falsePositive || this == revoked;
 }
 
-/// The types the form registers. The hook type joins here.
+/// The types the form registers; the hook type only while the hooks are on.
 const List<ExceptionType> formTypes = <ExceptionType>[
   ExceptionType.checkov,
   ExceptionType.software,
+  ExceptionType.hook,
 ];
 
 enum EntryState {
@@ -73,6 +75,7 @@ class ExceptionEntry {
     required this.findingsCount,
     required this.pipelineUsesIt,
     required this.notice,
+    required this.nestedStackName,
   });
 
   factory ExceptionEntry.fromJson(Object? json) {
@@ -95,8 +98,14 @@ class ExceptionEntry {
       // A mark has no last day, so the key may be absent.
       final String? lastDay = optionalDay(json['last_day']);
       final Object? identifiers = scope['identifiers'];
-      // The id goes into an address.
-      if (!exceptionIdPattern.hasMatch(id)) {
+      // The id goes into an address. A hook one starts with `h`, and its writes
+      // send its two keys back.
+      final bool hook = type == ExceptionType.hook.wire;
+      if (!exceptionIdPattern.hasMatch(id) ||
+          hook != id.startsWith('h') ||
+          (hook &&
+              (scope['account_id'] is! String ||
+                  scope['exception_key'] is! String))) {
         throw const FormatException('invalid exception');
       }
       return ExceptionEntry(
@@ -119,6 +128,8 @@ class ExceptionEntry {
         findingsCount: findingsCount == null ? null : count(findingsCount),
         pipelineUsesIt: pipelineUsesIt,
         notice: optionalText(json['notice']),
+        // A warning that is not known here is left out, whatever it is.
+        nestedStackName: json['warning'] == 'nested_stack_name',
       );
     }
     throw const FormatException('invalid exception');
@@ -154,15 +165,39 @@ class ExceptionEntry {
 
   bool get emailNotSent => notice == 'not_sent';
 
-  /// What names it: the vulnerability, or else the rule.
+  /// Only right after a registration of a hook: it was saved, but the hooks may
+  /// never look up this stack name.
+  final bool nestedStackName;
+
+  bool get isHook => type == ExceptionType.hook;
+
+  /// The control of a Checkov or hook exception.
+  String? get control => scope['rule'] ?? scope['control'];
+
+  /// What names it: the vulnerability, or else the control, or else the key of
+  /// a record that the hooks never ask for.
   String get title =>
-      identifiers.firstOrNull ??
-      scope['rule'] ??
-      scope['stack_name'] ??
-      type.wire;
+      identifiers.firstOrNull ?? control ?? scope['exception_key'] ?? type.wire;
 
   /// What it applies to, under the title.
-  String? get subject => scope['package'] ?? scope['resource'] ?? scope['file'];
+  String? get subject {
+    if (!isHook) {
+      return scope['package'] ?? scope['resource'] ?? scope['file'];
+    }
+    final String? stack = scope['stack_name'];
+    if (stack == null) return null;
+    return <String>[stack, ?scope['logical_id']].join(' · ');
+  }
+
+  /// What a change or a withdrawal names it with.
+  Map<String, Object?> get writeKeys => <String, Object?>{
+    'version': version,
+    if (isHook)
+      'scope': <String, Object?>{
+        'account_id': scope['account_id'],
+        'exception_key': scope['exception_key'],
+      },
+  };
 
   /// It ends at 00:00 UTC after its last day, without asking again.
   EntryState stateAt(DateTime now) =>
@@ -184,16 +219,32 @@ final RegExp exceptionIdPattern = RegExp(r'^h?[0-9a-f]{32}$');
 enum HooksSource { ok, unavailable, off }
 
 class ExceptionList {
-  const ExceptionList({required this.hooks, required this.entries});
+  const ExceptionList({
+    required this.hooks,
+    required this.entries,
+    this.unread = 0,
+    this.hooksWritable = false,
+  });
 
   factory ExceptionList.fromJson(Object? json) {
     if (json case {
       'hooks': final String hooks,
       'exceptions': final List<Object?> entries,
     }) {
+      // One entry that cannot be read never hides the others.
+      final List<ExceptionEntry> read = <ExceptionEntry>[];
+      for (final Object? entry in entries) {
+        try {
+          read.add(ExceptionEntry.fromJson(entry));
+        } on FormatException {
+          continue;
+        }
+      }
       return ExceptionList(
         hooks: one(HooksSource.values, hooks, (v) => v.name),
-        entries: entries.map(ExceptionEntry.fromJson).toList(),
+        entries: read,
+        unread: entries.length - read.length,
+        hooksWritable: json['hooks_writable'] == true,
       );
     }
     throw const FormatException('invalid exceptions');
@@ -203,6 +254,12 @@ class ExceptionList {
 
   /// In the order of the server.
   final List<ExceptionEntry> entries;
+
+  /// The entries that could not be read.
+  final int unread;
+
+  /// Whether the portal can write the exceptions of hooks.
+  final bool hooksWritable;
 }
 
 /// One line of the audit of an exception.
@@ -362,7 +419,7 @@ class Review {
   final int total;
 }
 
-enum StateFilter { inForce, expired, withdrawn, all }
+enum StateFilter { inForce, expired, withdrawn, notValid, all }
 
 /// The search and filters of the exceptions. They are confidential, so they
 /// only live in memory, never in the address.
@@ -372,6 +429,7 @@ class ExceptionQuery {
     this.type,
     this.repository,
     this.control,
+    this.account,
     this.state = StateFilter.inForce,
   });
 
@@ -379,11 +437,12 @@ class ExceptionQuery {
   final ExceptionType? type;
   final int? repository;
   final String? control;
+  final String? account;
   final StateFilter state;
 
   /// Conditions that differ from the list as it starts.
   int get active =>
-      <Object?>[type, repository, control].nonNulls.length +
+      <Object?>[type, repository, control, account].nonNulls.length +
       (state == StateFilter.inForce ? 0 : 1);
 
   bool get isEmpty => text.isEmpty && active == 0;
@@ -393,12 +452,14 @@ class ExceptionQuery {
     ExceptionType? Function()? type,
     int? Function()? repository,
     String? Function()? control,
+    String? Function()? account,
     StateFilter? state,
   }) => ExceptionQuery(
     text: text ?? this.text,
     type: type == null ? this.type : type(),
     repository: repository == null ? this.repository : repository(),
     control: control == null ? this.control : control(),
+    account: account == null ? this.account : account(),
     state: state ?? this.state,
   );
 
@@ -407,6 +468,7 @@ class ExceptionQuery {
     StateFilter.expired => entry == EntryState.expired,
     StateFilter.withdrawn =>
       entry == EntryState.withdrawn || entry == EntryState.undone,
+    StateFilter.notValid => entry == EntryState.notValid,
     StateFilter.all => true,
   };
 
@@ -417,7 +479,8 @@ class ExceptionQuery {
       return _inState(entry.stateAt(now)) &&
           (type == null || entry.type == type) &&
           (repository == null || entry.repositoryId == repository) &&
-          (control == null || entry.scope['rule'] == control) &&
+          (control == null || entry.control == control) &&
+          (account == null || entry.scope['account_id'] == account) &&
           (needle.isEmpty ||
               <String?>[
                 entry.reason,

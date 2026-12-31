@@ -80,6 +80,19 @@ class ApiClient {
   Future<FormOptions> exceptionForm() =>
       _json('/api/exception-form', FormOptions.fromJson);
 
+  /// Whether exceptions of hooks can be written: `off` also while they are only
+  /// read. Null when the list could not be read.
+  Future<HooksSource?> hooksForWriting() async {
+    try {
+      final ExceptionList list = await exceptions();
+      return list.hooks == HooksSource.ok && !list.hooksWritable
+          ? HooksSource.off
+          : list.hooks;
+    } on Exception {
+      return null;
+    }
+  }
+
   /// What [body] would register. It writes nothing: a refusal comes as the
   /// outcome of the registration would.
   Future<(Review?, WriteOutcome?)> review(Map<String, Object?> body) async {
@@ -121,7 +134,7 @@ class ApiClient {
   }) => _write(
     '/api/exceptions/${Uri.encodeComponent(entry.id)}/change',
     <String, Object?>{
-      'version': entry.version,
+      ...entry.writeKeys,
       'last_day': lastDay,
       'reason': reason,
     },
@@ -134,7 +147,7 @@ class ApiClient {
       entry.type.isMark
           ? '/api/marks/$id/undo'
           : '/api/exceptions/$id/withdraw',
-      <String, Object?>{'version': entry.version},
+      entry.writeKeys,
     );
   }
 

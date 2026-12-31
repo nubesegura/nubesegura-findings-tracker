@@ -1,5 +1,6 @@
 """The audit of the exceptions in the reports bucket (design 2.2): `audit/<id>/...-intent.json` and `-result.json`."""
 
+import base64
 import json
 from typing import Any
 
@@ -7,11 +8,13 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from findings_tracker.adapters.hooks_table import stored_item
 from findings_tracker.application.manage_exceptions import Operation
 from findings_tracker.application.read_exceptions import AuditedOperation
 from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.domain.coverage import values_of
 from findings_tracker.domain.exception_record import ExceptionRecord
+from findings_tracker.domain.hook_exceptions import HookRecord
 from findings_tracker.domain.registration import creator_of
 
 PREFIX = "audit/"
@@ -31,9 +34,16 @@ def create_write_client() -> Any:
     return boto3.client("s3", config=config)
 
 
-def _document(record: ExceptionRecord | None) -> dict[str, object] | None:
+def _document(record: ExceptionRecord | HookRecord | None) -> dict[str, object] | None:
     if record is None:
         return None
+    if isinstance(record, HookRecord):
+        texts: dict[str, object] = {name: record.text(name) for name in ("reason", "created_at", "created_by")}
+        return texts | {
+            "type": record.type.value,
+            "scope": {"account_id": record.account_id, "exception_key": record.exception_key},
+            "last_day": record.last_day.isoformat() if record.last_day else None,
+        }
     return {
         "repository_id": record.repository_id,
         "type": record.type.value,
@@ -48,6 +58,21 @@ def _document(record: ExceptionRecord | None) -> dict[str, object] | None:
         "ended_by": record.ended_by,
         "version": record.version,
     }
+
+
+def _binary(value: object) -> str:
+    """Binary values of an item, written as the command line of DynamoDB takes them."""
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode("ascii")
+    raise TypeError
+
+
+def _before(record: ExceptionRecord | HookRecord | None) -> dict[str, object] | None:
+    """The item of a hook is kept whole: after its deletion there is no other copy to write it again from."""
+    document = _document(record)
+    if document is not None and isinstance(record, HookRecord):
+        document["item"] = stored_item(record)
+    return document
 
 
 class ExceptionsAudit:
@@ -90,22 +115,22 @@ class ExceptionsAudit:
         self._write(operation, "result", {"result": result})
 
     def _write(self, operation: Operation, kind: str, more: dict[str, str]) -> None:
-        record_id = operation.after.id
+        record_id = operation.record.id
         content = {
             "version": 1,
             "audit_id": operation.audit_id,
             "action": operation.action.value,
-            "type": operation.after.type.value,
+            "type": operation.record.type.value,
             "id": record_id,
             "at": operation.at.isoformat(),
             "by": creator_of(operation.actor.user_name),
             "sub": operation.actor.subject,
-            "before": _document(operation.before),
+            "before": _before(operation.before),
             "after": _document(operation.after),
             "request": operation.actor.request,
         } | more
         key = f"{PREFIX}{record_id}/{operation.at:%Y-%m-%dT%H%M%S%fZ}-{operation.audit_id}-{kind}.json"
-        body = json.dumps(content).encode()
+        body = json.dumps(content, default=_binary).encode()
         for attempt in range(1, ATTEMPTS + 1):
             try:
                 self._client.put_object(Bucket=self._bucket, Key=key, Body=body, IfNoneMatch="*")
