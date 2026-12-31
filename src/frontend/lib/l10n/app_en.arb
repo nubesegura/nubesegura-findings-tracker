@@ -17,6 +17,7 @@
   "unexpectedErrorReference": "Something went wrong. Reference: {reference}",
   "@unexpectedErrorReference": {"placeholders": {"reference": {"type": "String"}}},
   "tryAgain": "Try again",
+  "refresh": "Refresh",
   "noRepositories": "There are no registered repositories",
   "privateRepository": "Private repository {id}",
   "@privateRepository": {"placeholders": {"id": {"type": "String"}}},

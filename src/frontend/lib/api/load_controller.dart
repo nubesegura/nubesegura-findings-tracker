@@ -13,12 +13,14 @@ final class Loading<T> extends LoadState<T> {
 }
 
 final class Loaded<T> extends LoadState<T> {
-  const Loaded(this.data, {this.throttled = false});
+  const Loaded(this.data, {this.failure});
 
   final T data;
 
-  /// The last request was refused for too many: the data is the one before.
-  final bool throttled;
+  /// Why the data could not be asked again: it is the one before.
+  final ApiFailure? failure;
+
+  bool get throttled => failure?.kind == ApiFailureKind.tooManyRequests;
 }
 
 final class Failed<T> extends LoadState<T> {
@@ -29,30 +31,44 @@ final class Failed<T> extends LoadState<T> {
 
 /// The requests of a screen and their outcome.
 class LoadController<T> extends ChangeNotifier {
-  LoadController(this._fetch);
+  /// [changes] tells that the data was changed: it is asked again, also while
+  /// a request that may have the old data is on its way.
+  LoadController(this._fetch, {this._changes}) {
+    _changes?.addListener(_changed);
+  }
 
   final Future<T> Function() _fetch;
+  final Listenable? _changes;
+  int _running = 0;
   LoadState<T> _state = Loading<T>();
   bool _disposed = false;
   int _newest = 0;
 
   LoadState<T> get state => _state;
 
+  /// A request of the whole data is on its way.
+  bool get busy => _running > 0;
+
   Future<void> load() {
     _set(Loading<T>());
     return _run();
   }
 
-  /// Asks again and keeps what is shown meanwhile. Only a refusal for too many
-  /// requests keeps it afterwards: any other failure removes it.
-  Future<void> refresh() async {
-    if (_state is! Loading<T>) await _run();
+  /// Asks again and keeps what is shown meanwhile. A refusal for too many
+  /// requests keeps it afterwards too; any other failure removes it, unless
+  /// [keep] is set. A refusal of access always removes it.
+  Future<void> refresh({bool keep = false}) async {
+    if (_state is! Loading<T>) await _run(keep: keep);
   }
+
+  void _changed() => _run(keep: true);
 
   /// Only the newest request changes the state, except a refusal of access,
   /// which always removes the data.
-  Future<void> _run() async {
+  Future<void> _run({bool keep = false}) async {
     final int request = ++_newest;
+    _running++;
+    _notify();
     LoadState<T> outcome;
     bool refused = false;
     try {
@@ -60,15 +76,22 @@ class LoadController<T> extends ChangeNotifier {
     } on ApiFailure catch (failure) {
       refused = failure.kind == ApiFailureKind.forbidden;
       final LoadState<T> shown = _state;
-      outcome =
-          failure.kind == ApiFailureKind.tooManyRequests && shown is Loaded<T>
-          ? Loaded<T>(shown.data, throttled: true)
+      final bool kept =
+          !refused && (keep || failure.kind == ApiFailureKind.tooManyRequests);
+      outcome = kept && shown is Loaded<T>
+          ? Loaded<T>(shown.data, failure: failure)
           : Failed<T>(failure);
     } on SessionEnded {
       // The page shows the screens without a session: nothing to change here.
       return;
+    } finally {
+      _running--;
     }
-    if (refused || request == _newest) _set(outcome);
+    if (refused || request == _newest) {
+      _set(outcome);
+    } else {
+      _notify();
+    }
   }
 
   void _set(LoadState<T> state) {
@@ -77,8 +100,13 @@ class LoadController<T> extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
   @override
   void dispose() {
+    _changes?.removeListener(_changed);
     _disposed = true;
     super.dispose();
   }
@@ -160,7 +188,8 @@ class PagedController<T> extends LoadController<Paged<T>> {
 
   Future<void> loadMore() async {
     final LoadState<Paged<T>> shown = state;
-    if (_loadingMore || shown is! Loaded<Paged<T>>) return;
+    // Not while the list is asked again: its pages would not be of one read.
+    if (_loadingMore || busy || shown is! Loaded<Paged<T>>) return;
     final String? cursor = shown.data.next;
     if (cursor == null) return;
     _loadingMore = true;
@@ -170,7 +199,7 @@ class PagedController<T> extends LoadController<Paged<T>> {
       if (shown.data.moreFailure != null) _set(_moreState(shown, null));
       outcome = Loaded<Paged<T>>(
         _added(shown.data, await _page(cursor), cursor),
-        throttled: shown.throttled,
+        failure: shown.failure,
       );
     } on ApiFailure catch (failure) {
       outcome = failure.kind == ApiFailureKind.forbidden
@@ -189,8 +218,8 @@ class PagedController<T> extends LoadController<Paged<T>> {
         identical(current.data.items, shown.data.items);
     if (outcome is Failed<Paged<T>> || (request == _newest && same)) {
       _set(outcome);
-    } else if (!_disposed) {
-      notifyListeners();
+    } else {
+      _notify();
     }
   }
 
@@ -204,7 +233,7 @@ class PagedController<T> extends LoadController<Paged<T>> {
         pages: list.pages,
         moreFailure: failure,
       ),
-      throttled: shown.throttled,
+      failure: shown.failure,
     );
   }
 }

@@ -16,6 +16,7 @@ import 'marks.dart';
 import 'message_view.dart';
 import 'paged_list.dart';
 import 'recheck.dart';
+import 'refresh_button.dart';
 import 'sample_strip.dart';
 
 /// Every exception and mark, with search and filters. The list is whole, so
@@ -30,8 +31,10 @@ class ExceptionsScreen extends StatefulWidget {
 }
 
 class _ExceptionsScreenState extends State<ExceptionsScreen> {
+  /// It stays open under the forms and the detail, where the writes happen.
   late final LoadController<ExceptionList> _list = LoadController(
     widget.portal.api.exceptions,
+    changes: widget.portal.api.outdated,
   )..load();
   late final ValueNotifier<ExceptionQuery> _query = ValueNotifier(
     widget.portal.exceptionQuery,
@@ -53,6 +56,8 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
     super.dispose();
   }
 
+  void _refresh() => _list.refresh(keep: true);
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -61,6 +66,12 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       name: l10n.exceptions,
       title: l10n.exceptions,
       destination: PortalDestination.exceptions,
+      actions: <Widget>[
+        RefreshButton(
+          lists: <LoadController<Object?>>[_list],
+          onPressed: _refresh,
+        ),
+      ],
       child: Recheck(
         onRecheck: _list.refresh,
         child: ListenableBuilder(
@@ -75,16 +86,20 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
             ),
             Loaded<ExceptionList>(
               :final ExceptionList data,
-              :final bool throttled,
+              :final ApiFailure? failure,
             ) =>
-              Contained(child: _content(context, data, throttled)),
+              Contained(child: _content(context, data, failure)),
           },
         ),
       ),
     );
   }
 
-  Widget _content(BuildContext context, ExceptionList data, bool throttled) {
+  Widget _content(
+    BuildContext context,
+    ExceptionList data,
+    ApiFailure? failure,
+  ) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final bool compact = isCompact(context);
     final DateTime now = widget.portal.session.clock();
@@ -155,7 +170,8 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       );
     }
     final List<Widget> header = <Widget>[
-      if (throttled) RetryLine(l10n.tooManyRequests, onRetry: _list.refresh),
+      if (failure != null)
+        RetryLine(failureMessage(l10n, failure), onRetry: _refresh),
       if (data.hooks == HooksSource.unavailable)
         WarningLine(
           l10n.hooksUnavailable,

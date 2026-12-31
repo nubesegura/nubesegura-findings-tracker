@@ -344,12 +344,14 @@ class _ExceptionFormScreenState extends State<ExceptionFormScreen> {
     if (_sending) return;
     setState(() => _sending = true);
     try {
-      await _batch!.send(
-        widget.portal.api.register,
-        stop: () => !mounted || widget.portal.api.forbidden.value,
-        progress: (int number, int total) {
-          if (mounted) setState(() => _progress = (number, total));
-        },
+      await widget.portal.api.together(
+        () => _batch!.send(
+          widget.portal.api.register,
+          stop: () => !mounted || widget.portal.api.forbidden.value,
+          progress: (int number, int total) {
+            if (mounted) setState(() => _progress = (number, total));
+          },
+        ),
       );
     } on SessionEnded {
       return;

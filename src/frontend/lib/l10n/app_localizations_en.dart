@@ -61,6 +61,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tryAgain => 'Try again';
 
   @override
+  String get refresh => 'Refresh';
+
+  @override
   String get noRepositories => 'There are no registered repositories';
 
   @override

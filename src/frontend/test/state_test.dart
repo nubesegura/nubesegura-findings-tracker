@@ -4,6 +4,7 @@ import 'package:findings_tracker/api/api_client.dart';
 import 'package:findings_tracker/api/json.dart';
 import 'package:findings_tracker/api/load_controller.dart';
 import 'package:findings_tracker/api/state.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -168,16 +169,90 @@ void main() {
     );
     await first;
 
-    // The refresh is already in flight when the following page is asked.
-    final Future<void> refresh = list.refresh();
+    // The following page is on its way when the refresh starts.
     final Future<void> more = list.loadMore();
-    requests[1].complete(const PageResult<String>(<String>['fresh-1']));
+    final Future<void> refresh = list.refresh();
+    requests[2].complete(const PageResult<String>(<String>['fresh-1']));
     await refresh;
-    requests[2].complete(const PageResult<String>(<String>['old-2']));
+    requests[1].complete(const PageResult<String>(<String>['old-2']));
     await more;
 
     expect((list.state as Loaded<Paged<String>>).data.items, <String>[
       'fresh-1',
     ]);
+  });
+
+  test('no following page is asked while the list is asked again', () async {
+    final List<Completer<PageResult<String>>> requests =
+        <Completer<PageResult<String>>>[];
+    final PagedController<String> list = PagedController<String>(
+      page: (String? cursor) {
+        requests.add(Completer<PageResult<String>>());
+        return requests.last.future;
+      },
+      key: (String row) => row,
+    );
+    addTearDown(list.dispose);
+    final Future<void> first = list.load();
+    requests[0].complete(
+      const PageResult<String>(<String>['old-1'], next: 'a'),
+    );
+    await first;
+
+    final Future<void> refresh = list.refresh(keep: true);
+    await list.loadMore();
+    expect(requests, hasLength(2));
+    requests[1].completeError(const ApiFailure(ApiFailureKind.unexpected));
+    await refresh;
+
+    final Future<void> more = list.loadMore();
+    requests[2].complete(const PageResult<String>(<String>['old-2']));
+    await more;
+    expect((list.state as Loaded<Paged<String>>).data.items, <String>[
+      'old-1',
+      'old-2',
+    ]);
+  });
+
+  group('a list told that its data changed', () {
+    late ValueNotifier<int> changes;
+    late LoadController<int> controller;
+    ApiFailureKind? next;
+    int fetched = 0;
+
+    setUp(() async {
+      next = null;
+      fetched = 0;
+      changes = ValueNotifier<int>(0);
+      controller = LoadController<int>(() async {
+        fetched++;
+        if (next case final ApiFailureKind kind) throw ApiFailure(kind);
+        return 1;
+      }, changes: changes);
+      await controller.load();
+    });
+
+    test('keeps the data when that read fails', () async {
+      addTearDown(controller.dispose);
+      next = ApiFailureKind.unexpected;
+      changes.value++;
+      await pumpEventQueue();
+      expect(fetched, 2);
+      expect(controller.state, isA<Loaded<int>>());
+    });
+
+    test('removes them after a refusal of access, also when kept', () async {
+      addTearDown(controller.dispose);
+      next = ApiFailureKind.forbidden;
+      await controller.refresh(keep: true);
+      expect(controller.state, isA<Failed<int>>());
+    });
+
+    test('asks no more once it is gone', () async {
+      controller.dispose();
+      changes.value++;
+      await pumpEventQueue();
+      expect(fetched, 1);
+    });
   });
 }

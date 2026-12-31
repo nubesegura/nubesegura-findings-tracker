@@ -44,6 +44,7 @@ class PortalShell extends StatelessWidget {
     required this.child,
     this.destination,
     this.onBack,
+    this.actions = const <Widget>[],
   });
 
   final Portal portal;
@@ -58,6 +59,9 @@ class PortalShell extends StatelessWidget {
   /// Null for a full page, without a menu.
   final PortalDestination? destination;
   final VoidCallback? onBack;
+
+  /// Buttons of the screen in the bar on top, before the account.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +91,10 @@ class PortalShell extends StatelessWidget {
           header: true,
           child: Text(forbidden ? l10n.appTitle : title),
         ),
-        actions: <Widget>[_AccountMenu(session: portal.session)],
+        actions: <Widget>[
+          if (!forbidden) ...actions,
+          _AccountMenu(session: portal.session),
+        ],
       ),
       body: SafeArea(
         child: WithSampleStrip(
