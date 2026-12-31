@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
-  Findings tracker, core stack (us-east-2): history and exceptions tables, reports and access log buckets, reception
-  API, reception, processing and pipeline functions, failure queue, alerts and budget.
+  Findings tracker, core stack (us-east-2): history, exceptions and Security Hub tables, reports and access log buckets, reception
+  API, reception, processing, pipeline and Security Hub reader functions, failure queues, alerts and budget.
 
 Parameters:
   AlertEmail:
@@ -19,6 +19,14 @@ Parameters:
     Type: Number
     Description: Monthly cost budget of the project, in USD
     MinValue: 1
+  SecurityHubSource:
+    Type: String
+    Description: Reading of the Security Hub report of the other project. Off gives no access to it and no schedule
+    AllowedValues: ["off", "on"]
+    Default: "off"
+
+Conditions:
+  SecurityHubSourceOn: !Equals [!Ref SecurityHubSource, "on"]
 
 Resources:
   # ---------------------------------------------------------------- History table
@@ -290,6 +298,118 @@ Resources:
                 - dynamodb:EnableKinesisStreamingDestination
               Resource:
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # ---------------------------------------------------------------- Security Hub table
+  # Created last, as the table of exceptions and for the same reason (runbook). The policy denies and grants nothing;
+  # only the reader puts items and nobody changes or deletes them one by one. A restored table does not carry it.
+  SechubTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    # Nothing that exists only with the source on can be named here.
+    DependsOn:
+      - ReportsBucketPolicy
+      - HistoryTable
+      - ProcessFunction
+      - IngestStage
+      - PipelineResourcePolicy
+      - ExceptionsTable
+      - SechubFunction
+      - SechubFunctionEventInvokeConfig
+      - SechubDeadLetterQueuePolicy
+    Properties:
+      TableName: !Sub ["tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # AWS managed key of DynamoDB
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 35
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      ResourcePolicy:
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Sid: DenyReadItems
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-findings-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyConditionCheck
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRoleName}
+            - Sid: DenyWriteItems
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              Condition:
+                ArnNotEquals:
+                  aws:PrincipalArn:
+                    - !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+            - Sid: DenyChangeAndDelete
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:PartiQLInsert
+                - dynamodb:PartiQLUpdate
+                - dynamodb:PartiQLDelete
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+            - Sid: DenyOtherReadsAndCopies
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - dynamodb:BatchGetItem
+                - dynamodb:Scan
+                - dynamodb:PartiQLSelect
+                - dynamodb:SearchVectors
+                - dynamodb:CreateBackup
+                - dynamodb:ExportTableToPointInTime
+                - dynamodb:RestoreTableToPointInTime
+                - dynamodb:EnableKinesisStreamingDestination
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
               Condition:
                 ArnNotEquals:
                   aws:PrincipalArn:
@@ -824,6 +944,241 @@ Resources:
               Bool:
                 aws:SecureTransport: "false"
 
+  # ---------------------------------------------------------------- Security Hub reader
+  # Reads the report of the other project four times a day. With the source off it has no permission on its bucket or
+  # key, and nothing starts it or watches it.
+  SechubLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub ["/aws/lambda/fnc-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SechubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Execution role of the Security Hub reader
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # No delete and no write outside its table.
+              - Sid: SechubHistory
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                  - dynamodb:PutItem
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              - Sid: FailureQueue
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  - !GetAtt SechubDeadLetterQueue.Arn
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt SechubLogGroup.Arn
+              - !If
+                - SecurityHubSourceOn
+                - Sid: ReadSource
+                  Effect: Allow
+                  Action:
+                    - s3:GetObject
+                  Resource:
+                    - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-findportal-reports-${AWS::AccountId}-org/totals/latest.json", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    - !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-findportal-reports-${AWS::AccountId}-org/detail/*.json", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Ref "AWS::NoValue"
+              # The key is not named: its alias, the service that asks and the bucket limit it, all together.
+              - !If
+                - SecurityHubSourceOn
+                - Sid: DecryptSource
+                  Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                  Resource:
+                    - !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                  Condition:
+                    ForAnyValue:StringEquals:
+                      kms:ResourceAliases: !Sub ["alias/kms-${R}-findportal-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                    StringEquals:
+                      kms:ViaService: !Sub s3.${AWS::Region}.${AWS::URLSuffix}
+                      kms:EncryptionContext:aws:s3:arn: !Sub ["arn:${AWS::Partition}:s3:::bckt-${R}-findportal-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+                - !Ref "AWS::NoValue"
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SechubFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ["fnc-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Reads the Security Hub report and keeps its history
+      CodeUri: ../src/backend/
+      Handler: services.sechub.handler.lambda_handler
+      Runtime: python3.14
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 300
+      Role: !GetAtt SechubRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref SechubLogGroup
+      # No retry: the next reading does it. An event waits one hour for a free execution, then goes to the queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 3600
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt SechubDeadLetterQueue.Arn
+      Environment:
+        Variables:
+          # By name: a reference would create the table before this function.
+          SECHUB_TABLE: !Sub ["tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          SOURCE_BUCKET: !Sub ["bckt-${R}-findportal-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          SECURITY_HUB_SOURCE: !Ref SecurityHubSource
+      Tags:
+        team-owner: nube-segura
+        project-name: nubesegura-findings-tracker
+        app-name: findings-tracker
+        repo-name: nubesegura-findings-tracker
+        env-type: org
+
+  # A message lasts 10 hours: the alarm is OK again before the next morning, so a lasting failure notifies every day.
+  SechubDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub ["sqs-${R}-fndtrack-sechub-dlq-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      MessageRetentionPeriod: 36000
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SechubDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref SechubDeadLetterQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:*
+            Resource: !GetAtt SechubDeadLetterQueue.Arn
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  SechubScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Condition: SecurityHubSourceOn
+    Properties:
+      Name: !Sub ["evs-${R}-fndtrack-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Condition: SecurityHubSourceOn
+    Properties:
+      RoleName: !Sub ["iamr-${R}-fndtrack-scheduler-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Lets the schedules of the group start the Security Hub reader
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub ["arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-${R}-baseline-infraboundary-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+                aws:SourceArn: !GetAtt SechubScheduleGroup.Arn
+      Policies:
+        - PolicyName: !Sub ["iamp-${R}-fndtrack-scheduler-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeReader
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource:
+                  - !GetAtt SechubFunction.Arn
+              - Sid: FailureQueue
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  - !GetAtt SechubDeadLetterQueue.Arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # UTC. The source starts at 11:00; its 26 hours end at 13:00.
+  SechubSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: SecurityHubSourceOn
+    Properties:
+      Name: !Sub ["evs-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      Description: Four readings a day of the Security Hub report
+      GroupName: !Ref SechubScheduleGroup
+      ScheduleExpression: cron(50 11,12,17,23 * * ? *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt SechubFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        # Three attempts in one hour.
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+        DeadLetterConfig:
+          Arn: !GetAtt SechubDeadLetterQueue.Arn
+
   # ---------------------------------------------------------------- Reception API
   # The AWS address stays until the own address: the pilots send to it (design section 10).
   IngestApi:
@@ -1212,6 +1567,33 @@ Resources:
       EvaluationPeriods: 1
       Threshold: 500
       ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: nubesegura-findings-tracker}
+        - {Key: app-name, Value: findings-tracker}
+        - {Key: repo-name, Value: nubesegura-findings-tracker}
+        - {Key: env-type, Value: org}
+
+  # Covers a reader that fails, for any cause, and a schedule that cannot start it.
+  SechubAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: SecurityHubSourceOn
+    Properties:
+      AlarmName: !Sub ["alrm-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+      AlarmDescription: A reading of the Security Hub report failed. See the log of the reader and its failure queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt SechubDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
         - !Ref AlertTopic

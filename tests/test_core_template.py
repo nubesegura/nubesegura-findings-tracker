@@ -24,11 +24,16 @@ VALUES = {
     "BreakGlassRoleName": "break-glass",
     "ReportsBucket.Arn": BUCKET,
     "ProcessDeadLetterQueue.Arn": "queue",
+    "AWS::URLSuffix": "amazonaws.com",
+    "SechubDeadLetterQueue.Arn": "sechub-queue",
+    "SechubLogGroup.Arn": "sechub-logs",
+    "SechubFunction.Arn": "sechub-function",
+    "SechubScheduleGroup.Arn": "group",
 }
 PRINCIPALS = {
     **{
         name: f"{ROLES}iamr-useast2-fndtrack-{name}-org"
-        for name in ("ingest", "process", "state", "findings", "report", "exceptions", "pipeline")
+        for name in ("ingest", "process", "state", "findings", "report", "exceptions", "pipeline", "sechub")
     },
     "breakglass": f"{ROLES}break-glass",
     "secops": f"{ROLES}aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_SecOps_0123456789abcdef",
@@ -182,7 +187,7 @@ def test_denials_leave_the_management_of_the_resources() -> None:
 
 def test_roles_are_bounded_and_least_privilege() -> None:
     roles = [item["Properties"] for item in RESOURCES.values() if item["Type"] == "AWS::IAM::Role"]
-    assert len(roles) == 3
+    assert len(roles) == 5
     for role in roles:
         assert resolve(role["PermissionsBoundary"]).endswith("policy/iamp-useast2-baseline-infraboundary-org")
         assert "ManagedPolicyArns" not in role
@@ -210,6 +215,8 @@ def test_data_is_retained() -> None:
     for name in (
         "HistoryTable",
         "ExceptionsTable",
+        "SechubTable",
+        "SechubLogGroup",
         "ReportsBucket",
         "AccessLogBucket",
         "ReportsBucketPolicy",
@@ -230,7 +237,7 @@ def test_data_is_retained() -> None:
     ]
     assert rules[3]["NoncurrentVersionExpiration"]["NoncurrentDays"] == 1
     logs = [r["Properties"] for r in RESOURCES.values() if r["Type"] == "AWS::Logs::LogGroup"]
-    assert [group["RetentionInDays"] for group in logs] == [90, 90, 90, 90]
+    assert [group["RetentionInDays"] for group in logs] == [90, 90, 90, 90, 90]
 
 
 def test_limits() -> None:
@@ -267,7 +274,7 @@ def test_reception_failures_and_the_reach_of_the_roles() -> None:
     queue = {"Fn::GetAtt": ["ProcessDeadLetterQueue", "Arn"]}
     assert properties("ProcessFunction")["DeadLetterQueue"] == {"Type": "SQS", "TargetArn": queue}
     alarms = [r["Properties"] for r in RESOURCES.values() if r["Type"] == "AWS::CloudWatch::Alarm"]
-    assert [alarm.get("AlarmActions") for alarm in alarms] == [[{"Ref": "AlertTopic"}]] * 4
+    assert [alarm.get("AlarmActions") for alarm in alarms] == [[{"Ref": "AlertTopic"}]] * 5
     errors = properties("ProcessErrorsAlarm")
     assert (errors["Namespace"], errors["MetricName"]) == ("AWS/Lambda", "Errors")
     assert errors["Dimensions"] == [{"Name": "FunctionName", "Value": {"Ref": "ProcessFunction"}}]
@@ -352,3 +359,80 @@ def test_the_pipelines_ask_with_their_own_audience_and_only_read() -> None:
     assert source["Fn::Sub"].endswith("${IngestApi}/*/GET/v1/exceptions")
     assert (deny["Effect"], deny["Principal"]) == ("Deny", "*")
     assert deny["Condition"] == {"ArnNotLike": {"aws:SourceArn": source}}
+
+
+SECHUB = f"arn:aws:dynamodb:us-east-2:{ACCOUNT}:table/tb-useast2-fndtrack-sechub-org"
+SOURCE = f"arn:aws:s3:::bckt-useast2-findportal-reports-{ACCOUNT}-org"
+
+
+def reach(role: str, source_on: bool) -> dict[str, tuple[Any, Any, Any]]:
+    """Action, resource and condition of each statement of a role, with the source off or on."""
+    found = {}
+    for item in RESOURCES[role]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]:
+        if "Fn::If" in item:
+            item = item["Fn::If"][1 if source_on else 2]
+        if item != {"Ref": "AWS::NoValue"}:
+            condition = resolve(item.get("Condition"))
+            found[item["Sid"]] = (as_list(item["Action"]), as_list(resolve(item["Resource"])), condition)
+    return found
+
+
+def test_the_source_off_gives_no_access_and_starts_nothing() -> None:
+    parameter = TEMPLATE["Parameters"]["SecurityHubSource"]
+    assert (parameter["Default"], parameter["AllowedValues"]) == ("off", ["off", "on"])
+    assert TEMPLATE["Conditions"] == {"SecurityHubSourceOn": {"Fn::Equals": [{"Ref": "SecurityHubSource"}, "on"]}}
+    only_on = {name for name, item in RESOURCES.items() if item.get("Condition") == "SecurityHubSourceOn"}
+    assert only_on == {"SechubScheduleGroup", "SechubSchedule", "SchedulerRole", "SechubAlarm"}
+
+    off = {
+        "SechubHistory": (
+            ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:ConditionCheckItem", "dynamodb:PutItem"],
+            [SECHUB],
+            None,
+        ),
+        "FailureQueue": (["sqs:SendMessage"], ["sechub-queue"], None),
+        "OwnLogs": (["logs:CreateLogStream", "logs:PutLogEvents"], ["sechub-logs"], None),
+    }
+    assert reach("SechubRole", False) == off
+    key = {
+        "ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/kms-useast2-findportal-org"},
+        "StringEquals": {"kms:ViaService": "s3.us-east-2.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": SOURCE},
+    }
+    assert reach("SechubRole", True) == off | {
+        "ReadSource": (["s3:GetObject"], [f"{SOURCE}/totals/latest.json", f"{SOURCE}/detail/*.json"], None),
+        "DecryptSource": (["kms:Decrypt"], [f"arn:aws:kms:us-east-2:{ACCOUNT}:key/*"], key),
+    }
+    assert reach("SchedulerRole", True) == {
+        "InvokeReader": (["lambda:InvokeFunction"], ["sechub-function"], None),
+        "FailureQueue": (["sqs:SendMessage"], ["sechub-queue"], None),
+    }
+    trust = RESOURCES["SchedulerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]
+    assert resolve(trust["Condition"]) == {"StringEquals": {"aws:SourceAccount": ACCOUNT, "aws:SourceArn": "group"}}
+
+
+# Table of Security Hub: who is not denied, by action. Everybody else is.
+SECHUB_ROWS: list[tuple[str, set[str]]] = [
+    ("GetItem Query", {"sechub", "findings", "breakglass"}),
+    ("PutItem", {"sechub"}),
+    ("ConditionCheckItem", {"sechub", "breakglass"}),
+    ("UpdateItem DeleteItem BatchWriteItem PartiQLInsert PartiQLUpdate PartiQLDelete", set()),
+    ("Scan BatchGetItem PartiQLSelect SearchVectors", {"breakglass"}),
+    (
+        "CreateBackup ExportTableToPointInTime RestoreTableToPointInTime EnableKinesisStreamingDestination",
+        {"breakglass"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("actions", "expected"), SECHUB_ROWS)
+def test_security_hub_table_access(actions: str, expected: set[str]) -> None:
+    policy = resolve(RESOURCES["SechubTable"]["Properties"]["ResourcePolicy"]["PolicyDocument"])["Statement"]
+    for action in actions.split():
+        assert {who for who in PRINCIPALS if not denied(policy, who, f"dynamodb:{action}", SECHUB)} == expected
+
+
+def test_the_reader_is_not_retried_and_its_failures_stay_ten_hours() -> None:
+    reader = RESOURCES["SechubFunction"]["Properties"]
+    assert reader["EventInvokeConfig"] == {"MaximumRetryAttempts": 0, "MaximumEventAgeInSeconds": 3600}
+    assert RESOURCES["SechubDeadLetterQueue"]["Properties"]["MessageRetentionPeriod"] == 36000
+    assert RESOURCES["SechubSchedule"]["Properties"]["ScheduleExpression"] == "cron(50 11,12,17,23 * * ? *)"

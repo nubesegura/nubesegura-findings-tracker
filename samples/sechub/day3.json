@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "run_id": "20260103T110000Z-00000003",
+  "run_kind": "daily",
+  "generated_at": "2026-01-03T11:00:05Z",
+  "recording_checked": true,
+  "compared": true,
+  "comparison_incomplete": false,
+  "findings": [
+    {
+      "finding_id": "demo-finding-1",
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "S3.8",
+      "control_title": "S3 general purpose buckets should block public access",
+      "severity": "informational",
+      "state": "complies",
+      "suppressed": false,
+      "resource_type": "AwsS3Bucket",
+      "resource_id": "demo-public-bucket",
+      "first_seen": "2026-01-01T09:00:00Z",
+      "last_seen": "2026-01-03T09:00:00Z",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/S3.8/remediation",
+      "daily_notice": false
+    },
+    {
+      "finding_id": "demo-finding-2",
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "S3.8",
+      "control_title": "S3 general purpose buckets should block public access",
+      "severity": "high",
+      "state": "fails",
+      "suppressed": false,
+      "resource_type": "AwsS3Bucket",
+      "resource_id": "demo-web-bucket",
+      "first_seen": "2026-01-01T09:00:00Z",
+      "last_seen": "2026-01-03T09:00:00Z",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/S3.8/remediation",
+      "daily_notice": false,
+      "repo_name": "demo-web"
+    },
+    {
+      "finding_id": "demo-finding-3",
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "EC2.2",
+      "control_title": "VPC default security groups should not allow inbound or outbound traffic",
+      "severity": "high",
+      "state": "fails",
+      "suppressed": false,
+      "resource_type": "AwsEc2SecurityGroup",
+      "resource_id": "demo-default-sg",
+      "first_seen": "2026-01-01T09:00:00Z",
+      "last_seen": "2026-01-03T09:00:00Z",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/EC2.2/remediation",
+      "daily_notice": false
+    }
+  ],
+  "coverage": [
+    {
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "S3.8",
+      "title": "S3 general purpose buckets should block public access",
+      "severity": "high",
+      "state": "fails",
+      "missing_since": null,
+      "last_state": null
+    },
+    {
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "EC2.2",
+      "title": "VPC default security groups should not allow inbound or outbound traffic",
+      "severity": "high",
+      "state": "fails",
+      "missing_since": null,
+      "last_state": null
+    },
+    {
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "S3.9",
+      "title": "S3 general purpose buckets should have server access logging enabled",
+      "severity": "medium",
+      "state": "complies",
+      "missing_since": null,
+      "last_state": null
+    },
+    {
+      "account_id": "000000000000",
+      "account_name": "demo-workloads",
+      "region": "us-east-2",
+      "control_id": "RDS.2",
+      "title": "RDS DB instances should prohibit public access",
+      "severity": "critical",
+      "state": "no_resources",
+      "missing_since": null,
+      "last_state": null
+    }
+  ]
+}
