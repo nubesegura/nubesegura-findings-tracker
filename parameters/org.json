@@ -7,5 +7,5 @@
   "DataMode": "real",
   "SiteDomainName": "finding-tracker.nube-segura.com",
   "SiteStage": "own",
-  "HooksExceptions": "read"
+  "HooksExceptions": "write"
 }

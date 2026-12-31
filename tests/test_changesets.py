@@ -289,7 +289,7 @@ def test_the_whole_key_of_the_hooks_is_masked_and_passed_also_empty(tmp_path: Pa
         assert run(tmp_path, "plan", extra=extra)[0] == 0
         rows = json.loads((tmp_path / "portal.parameters").read_text())
         passed = {r["ParameterKey"]: r["ParameterValue"] for r in rows}
-        assert (passed["HooksExceptions"], passed["HooksTableKeyArn"]) == ("read", value)
+        assert (passed["HooksExceptions"], passed["HooksTableKeyArn"]) == ("write", value)
 
 
 def at_stage(tmp: Path, stage: str) -> Path:

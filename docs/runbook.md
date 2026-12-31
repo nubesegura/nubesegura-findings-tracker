@@ -355,7 +355,8 @@ AWS**. For a loss or a bad write use the recovery above.
 
 `SecOps` manages the exceptions of Checkov and software findings in the portal, and the marks "false positive" and
 "revoked". An exception has a last day, at most 180 days ahead; a mark has none. A change sends the email "Findings
-tracker: exceptions changed", which names nothing: open the portal. Nothing deletes a record: "withdraw" and "undo" end it.
+tracker: exceptions changed", which names nothing: open the portal. Nothing deletes a record of these: "withdraw" and "undo" end it. Those of the hooks are in
+"Exceptions of the hooks", below.
 
 ### Read the audit of an exception
 
@@ -437,25 +438,60 @@ reception alarms `ingest5xx` and `ingestcalls` can also fire without a fault.
 
 ### Exceptions of the hooks
 
-The portal lists the exceptions of the hooks next to its own (`HooksExceptions` is `read` in `parameters/org.json`). It
-only reads them: add, change and remove them with the command of the hooks repository. Their table and its key are in
-another account, and the hooks repository grants the access.
+`SecOps` registers, changes and withdraws the exceptions of the hooks in the portal (`HooksExceptions` is `write` in
+`parameters/org.json`). Their table and its key are in another account, and the hooks repository grants the access.
 
-The secret `HOOKS_TABLE_KEY_ARN` of the environment `infra` holds the ARN of the key of that table, in one line. It is
-required unless the value is `off`.
+- **Register.** One request and one email for each account and Region, at most 10 at a time. It applies at once.
+- **Change** the last day or the reason of one that is in force. **Register again** an expired one.
+- **Withdraw.** It deletes the record, and the next deployment of the stack can be blocked. An entry that the hooks do
+  not use can only be withdrawn.
 
-To turn it off, set `HooksExceptions` to `off` in a pull request, merge, `deploy` and `apply`. The permissions and
-settings of the hooks leave the stack; their records and the command are not touched.
+The command of the hooks repository stays for emergencies, and keeps its own audit. It is also needed for a control
+that `config/hook-controls.json` does not have yet, until a pull request here adds it
+(`scripts/refresh_hook_controls.py`), and for records that the portal cannot read ("1 exception cannot be shown").
+
+#### "This exception changed. These are its present values."
+
+Another person, or the command, wrote the record after the page showed it, or it expired meanwhile. Nothing was written.
+Read the values on the page and, if the change or withdrawal is still wanted, repeat it. If the record was removed
+meanwhile, the page shows it as withdrawn when the portal has its audit, and says that it does not exist when not.
+
+A registration over one that is in force is refused too: "An equal exception is in force until ...". Change that one.
+
+#### A change whose answer was lost
+
+The function reads the record again. If the write is there, the page shows it as done. If not, it says "Not confirmed.
+It may have been saved": the audit has `not_confirmed`, the email is sent and the alarm `exceptions` fires.
+
+- Change or withdrawal: the page loads the entry again. Look at it after a moment, as the write may still be applied, and
+  repeat it only if it is not there.
+- Registration: use "Try again". It registers only where no exception is in force, so it never makes a second one. "An
+  equal one is in force" may then be the one of the lost answer: open it and look at it.
+
+#### "Nothing changed. Try again." every time
+
+This does not raise the alarm `exceptions`. Look at the `access` line of the request in `/aws/lambda/fnc-useast2-fndtrack-exceptions-org`.
+The policies of the table and of the key in the hooks repository must still allow
+`iamr-useast2-fndtrack-exceptions-org`, and the secret `HOOKS_TABLE_KEY_ARN` of the environment `infra` must be the ARN
+of the key that the table uses today (one line). A refused use of the key also shows in CloudTrail.
+
+#### Back to `read` or `off`
+
+Set `HooksExceptions` in `parameters/org.json` in a pull request, merge, `deploy` and `apply`. The records and the
+command are not touched.
+
+- `read`: the portal lists them and no longer writes them.
+- `off`: they leave the portal, with their permissions and settings. The secret is then not required.
+
+#### The list is incomplete
 
 "Exceptions of hooks are not available now. The list is incomplete." means that the table could not be read. The rest of
 the list is complete, and the hooks do not depend on the portal. Look at:
 
 1. `hooks_unavailable` in the log group `/aws/lambda/fnc-useast2-fndtrack-findings-org`. It does not give the reason.
-2. The secret: it is the ARN of the key that the table uses today. After a change of it, `deploy` and `apply`.
+2. The secret, as above. After a change of it, `deploy` and `apply`.
 3. The hooks repository: the policies of the table and of the key still allow the role
-   `iamr-useast2-fndtrack-findings-org`. A refused use of the key also shows in CloudTrail.
-
-"1 exception cannot be shown" (or more) is different: those records could not be read. Look at them with the command.
+   `iamr-useast2-fndtrack-findings-org`.
 
 ## Cut the reception
 
