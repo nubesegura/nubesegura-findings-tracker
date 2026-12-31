@@ -16,6 +16,7 @@ import 'marks.dart';
 import 'message_view.dart';
 import 'paged_list.dart';
 import 'recheck.dart';
+import 'refresh_button.dart';
 
 /// All the findings, with filters.
 class FindingsScreen extends StatefulWidget {
@@ -54,9 +55,9 @@ class _FindingsScreenState extends State<FindingsScreen> {
     _list.load();
   }
 
-  void _refresh() {
-    _list.refresh();
-    _state.refresh();
+  void _refresh({bool keep = false}) {
+    _list.refresh(keep: keep);
+    _state.refresh(keep: keep);
   }
 
   void _retry() {
@@ -78,6 +79,12 @@ class _FindingsScreenState extends State<FindingsScreen> {
       name: l10n.findings,
       title: l10n.findings,
       destination: PortalDestination.findings,
+      actions: <Widget>[
+        RefreshButton(
+          lists: <LoadController<Object?>>[_list, _state],
+          onPressed: () => _refresh(keep: true),
+        ),
+      ],
       child: Recheck(
         onRecheck: _refresh,
         child: Contained(
@@ -185,7 +192,7 @@ class _FindingsScreenState extends State<FindingsScreen> {
         failure,
         onRetry: _retry,
       ),
-      Loaded<Paged<Finding>>(:final Paged<Finding> data, :final throttled) =>
+      Loaded<Paged<Finding>>(:final Paged<Finding> data, :final failure) =>
         data.items.isEmpty && data.next == null
             // Whether scans are missing must be known before saying "none".
             ? switch (_state.state) {
@@ -194,41 +201,48 @@ class _FindingsScreenState extends State<FindingsScreen> {
                   FailureView(failure, onRetry: _retry),
                 Loaded<RepositoriesState>() => _column(
                   l10n,
-                  throttled,
+                  failure,
                   _empty(l10n),
                 ),
               }
-            : _column(l10n, throttled, _rows(l10n, data)),
+            : _column(l10n, failure, _rows(l10n, data)),
     };
   }
 
-  Widget _column(AppLocalizations l10n, bool throttled, Widget child) {
-    final LoadState<RepositoriesState> state = _state.state;
-    final String? warning = switch (state) {
-      _ when throttled => l10n.tooManyRequests,
-      Loaded<RepositoriesState>(throttled: true) => l10n.tooManyRequests,
-      Failed<RepositoriesState>(:final ApiFailure failure) => failureMessage(
-        l10n,
-        failure,
+  Widget _column(AppLocalizations l10n, ApiFailure? failure, Widget child) {
+    final ApiFailure? shown =
+        failure ??
+        switch (_state.state) {
+          Loaded<RepositoriesState>(:final ApiFailure? failure) => failure,
+          Failed<RepositoriesState>(:final ApiFailure failure) => failure,
+          Loading<RepositoriesState>() => null,
+        };
+    final String? warning = shown == null ? null : failureMessage(l10n, shown);
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          // In a short window with large text the warning scrolls.
+          if (warning != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
+              child: SingleChildScrollView(
+                child: RetryLine(warning, onRetry: _refreshOrRetry),
+              ),
+            ),
+          Expanded(child: child),
+        ],
       ),
-      _ => null,
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (warning != null) RetryLine(warning, onRetry: _refreshOrRetry),
-        Expanded(child: child),
-      ],
     );
   }
 
   /// What failed is asked for again; what is shown stays meanwhile.
   void _refreshOrRetry() {
-    _list.refresh();
+    _list.refresh(keep: true);
     if (_state.state is Failed<RepositoriesState>) {
       _state.load();
     } else {
-      _state.refresh();
+      _state.refresh(keep: true);
     }
   }
 

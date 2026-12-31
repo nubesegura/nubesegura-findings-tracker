@@ -50,6 +50,27 @@ class ApiClient {
   /// again until the site is loaded anew.
   final ValueNotifier<bool> forbidden = ValueNotifier<bool>(false);
 
+  /// Counts the answers after which the data on screen may be old, so that what
+  /// stays open is asked again.
+  final ValueNotifier<int> outdated = ValueNotifier<int>(0);
+  bool _holding = false;
+  bool _held = false;
+
+  /// Runs several writes and counts their answers once, after the last one, so
+  /// that what stays open is asked once.
+  Future<void> together(Future<void> Function() writes) async {
+    _holding = true;
+    try {
+      await writes();
+    } finally {
+      _holding = false;
+      if (_held) {
+        _held = false;
+        outdated.value++;
+      }
+    }
+  }
+
   Future<RepositoriesState> repositories() =>
       _json('/api/state', RepositoriesState.fromJson);
 
@@ -115,6 +136,7 @@ class ApiClient {
     final WriteOutcome outcome = response.statusCode == 403
         ? _noAccess()
         : readWrite(response.statusCode, answer);
+    if (outcome is! WriteNotConfirmed) _note(outcome);
     // Nothing is written here, so nothing is left to confirm.
     return (
       null,
@@ -234,16 +256,41 @@ class ApiClient {
   Future<WriteOutcome> _write(String path, Map<String, Object?> body) async {
     try {
       final http.Response response = await _post(path, body);
-      return response.statusCode == 403
+      final WriteOutcome outcome = response.statusCode == 403
           ? _noAccess()
           : readWrite(response.statusCode, _body(response));
+      // Too many requests: asking for more would not help.
+      if (response.statusCode != 429) _note(outcome);
+      return outcome;
     } on SessionEnded {
       rethrow;
     } on SessionUnavailable {
       // Nothing was sent.
       return const WriteRefused();
     } on Exception {
-      return const WriteNotConfirmed();
+      const WriteOutcome outcome = WriteNotConfirmed();
+      _note(outcome);
+      return outcome;
+    }
+  }
+
+  /// It was written, or may have been, or the answer shows that what the page
+  /// holds is no longer so.
+  void _note(WriteOutcome outcome) {
+    switch (outcome) {
+      case WriteDone() ||
+          WriteNotConfirmed() ||
+          WriteChanged() ||
+          WriteDuplicate() ||
+          WriteCovered() ||
+          WriteNotFound():
+        if (_holding) {
+          _held = true;
+        } else {
+          outdated.value++;
+        }
+      case WriteRefused() || WriteInvalid() || WriteForbidden():
+        break;
     }
   }
 

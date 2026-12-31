@@ -15,6 +15,7 @@ import 'marks.dart';
 import 'message_view.dart';
 import 'paged_list.dart';
 import 'recheck.dart';
+import 'refresh_button.dart';
 
 /// Every scan received and its original report.
 class ScansScreen extends StatefulWidget {
@@ -55,9 +56,9 @@ class _ScansScreenState extends State<ScansScreen> {
     _list.load();
   }
 
-  void _refresh() {
-    _list.refresh();
-    _state.refresh();
+  void _refresh({bool keep = false}) {
+    _list.refresh(keep: keep);
+    _state.refresh(keep: keep);
   }
 
   void _retry() {
@@ -118,6 +119,12 @@ class _ScansScreenState extends State<ScansScreen> {
       name: l10n.scans,
       title: l10n.scans,
       destination: PortalDestination.scans,
+      actions: <Widget>[
+        RefreshButton(
+          lists: <LoadController<Object?>>[_list, _state],
+          onPressed: () => _refresh(keep: true),
+        ),
+      ],
       child: Recheck(
         onRecheck: _refresh,
         child: Contained(
@@ -187,10 +194,10 @@ class _ScansScreenState extends State<ScansScreen> {
         failure,
         onRetry: _retry,
       ),
-      Loaded<Paged<Scan>>(:final Paged<Scan> data, :final throttled) => Column(
+      Loaded<Paged<Scan>>(:final Paged<Scan> data, :final failure) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (_warning(l10n, throttled) case final String warning)
+          if (_warning(l10n, failure) case final String warning)
             RetryLine(warning, onRetry: _refreshOrRetry),
           Expanded(
             child: data.items.isEmpty && data.next == null
@@ -207,23 +214,23 @@ class _ScansScreenState extends State<ScansScreen> {
     };
   }
 
-  String? _warning(AppLocalizations l10n, bool throttled) =>
-      switch (_state.state) {
-        _ when throttled => l10n.tooManyRequests,
-        Loaded<RepositoriesState>(throttled: true) => l10n.tooManyRequests,
-        Failed<RepositoriesState>(:final ApiFailure failure) => failureMessage(
-          l10n,
-          failure,
-        ),
-        _ => null,
-      };
+  String? _warning(AppLocalizations l10n, ApiFailure? failure) {
+    final ApiFailure? shown =
+        failure ??
+        switch (_state.state) {
+          Loaded<RepositoriesState>(:final ApiFailure? failure) => failure,
+          Failed<RepositoriesState>(:final ApiFailure failure) => failure,
+          Loading<RepositoriesState>() => null,
+        };
+    return shown == null ? null : failureMessage(l10n, shown);
+  }
 
   void _refreshOrRetry() {
-    _list.refresh();
+    _list.refresh(keep: true);
     if (_state.state is Failed<RepositoriesState>) {
       _state.load();
     } else {
-      _state.refresh();
+      _state.refresh(keep: true);
     }
   }
 
