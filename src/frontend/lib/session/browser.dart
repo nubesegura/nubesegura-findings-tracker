@@ -22,6 +22,9 @@ abstract interface class Browser {
 
   void clearPending();
 
+  /// Whether closing or reloading the page asks first.
+  void askBeforeLeaving({required bool ask});
+
   /// Offers `bytes` to the user as a file with that name.
   void saveFile(String name, Uint8List bytes);
 

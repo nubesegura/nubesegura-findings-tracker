@@ -16,6 +16,7 @@ ACCOUNT = "<account>"
 ROLES = f"arn:aws:iam::{ACCOUNT}:role/"
 BUCKET = f"arn:aws:s3:::bckt-useast2-fndtrack-reports-{ACCOUNT}-org"
 TABLE = f"arn:aws:dynamodb:us-east-2:{ACCOUNT}:table/tb-useast2-fndtrack-history-org"
+EXCEPTIONS = f"arn:aws:dynamodb:us-east-2:{ACCOUNT}:table/tb-useast2-fndtrack-exceptions-org"
 VALUES = {
     "AWS::Partition": "aws",
     "AWS::Region": "us-east-2",
@@ -27,7 +28,7 @@ VALUES = {
 PRINCIPALS = {
     **{
         name: f"{ROLES}iamr-useast2-fndtrack-{name}-org"
-        for name in ("ingest", "process", "state", "findings", "report")
+        for name in ("ingest", "process", "state", "findings", "report", "exceptions", "pipeline")
     },
     "breakglass": f"{ROLES}break-glass",
     "secops": f"{ROLES}aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_SecOps_0123456789abcdef",
@@ -110,6 +111,11 @@ OBJECT_ACCESS = {
     ("s3:DeleteObject", "summary"): set(),
     ("s3:ReplicateObject", "reports"): set(),
     ("s3:ReplicateDelete", "reports"): set(),
+    ("s3:GetObject", "audit"): {"findings", "breakglass"},
+    ("s3:PutObject", "audit"): {"exceptions"},
+    ("s3:DeleteObject", "audit"): set(),
+    ("s3:ReplicateObject", "audit"): set(),
+    ("s3:ReplicateDelete", "audit"): set(),
 }
 
 
@@ -126,6 +132,7 @@ def test_bucket_access(action: str, prefix: str) -> None:
 
 def test_bucket_refuses_overwrites_plain_http_and_other_paths() -> None:
     assert denied(BUCKET_POLICY, "ingest", "s3:PutObject", f"{BUCKET}/reports/x")
+    assert denied(BUCKET_POLICY, "exceptions", "s3:PutObject", f"{BUCKET}/audit/x")
     assert denied(BUCKET_POLICY, "breakglass", "s3:ListBucket", BUCKET, **{"aws:SecureTransport": "false"})
     assert denied(BUCKET_POLICY, "reader", "s3:GetObject", f"{BUCKET}/other/x")
     allow = [statement for statement in BUCKET_POLICY if statement["Effect"] == "Allow"]
@@ -136,7 +143,7 @@ READS = {"process", "state", "findings", "report", "breakglass"}
 # One entry for each group of actions with the same readers or writers.
 TABLE_ROWS: list[tuple[str, set[str]]] = [
     ("GetItem", READS),
-    ("Query", READS - {"report"}),
+    ("Query", READS - {"report"} | {"exceptions"}),
     ("BatchGetItem", {"findings", "breakglass"}),
     ("ConditionCheckItem", {"process", "breakglass"}),
     ("Scan PartiQLSelect SearchVectors", {"breakglass"}),
@@ -159,7 +166,9 @@ def test_state_reads_only_its_partition() -> None:
     def refused(key: str) -> bool:
         return denied(TABLE_POLICY, "state", "dynamodb:Query", TABLE, **{"dynamodb:LeadingKeys": key})
 
-    assert refused("S#1#checkov") and not refused("STATE")
+    assert refused("S#1#checkov") and not refused("STATE") and not refused("ACTIVE")
+    other = {"dynamodb:LeadingKeys": "SOLVED"}
+    assert denied(TABLE_POLICY, "exceptions", "dynamodb:Query", f"{TABLE}/index/gsi1", **other)
 
 
 def test_denials_leave_the_management_of_the_resources() -> None:
@@ -173,7 +182,7 @@ def test_denials_leave_the_management_of_the_resources() -> None:
 
 def test_roles_are_bounded_and_least_privilege() -> None:
     roles = [item["Properties"] for item in RESOURCES.values() if item["Type"] == "AWS::IAM::Role"]
-    assert len(roles) == 2
+    assert len(roles) == 3
     for role in roles:
         assert resolve(role["PermissionsBoundary"]).endswith("policy/iamp-useast2-baseline-infraboundary-org")
         assert "ManagedPolicyArns" not in role
@@ -198,7 +207,14 @@ def test_roles_are_bounded_and_least_privilege() -> None:
 
 
 def test_data_is_retained() -> None:
-    for name in ("HistoryTable", "ReportsBucket", "AccessLogBucket", "ReportsBucketPolicy", "AccessLogBucketPolicy"):
+    for name in (
+        "HistoryTable",
+        "ExceptionsTable",
+        "ReportsBucket",
+        "AccessLogBucket",
+        "ReportsBucketPolicy",
+        "AccessLogBucketPolicy",
+    ):
         assert RESOURCES[name]["DeletionPolicy"] == "RetainExceptOnCreate"
         assert RESOURCES[name]["UpdateReplacePolicy"] == "Retain"
     table = RESOURCES["HistoryTable"]["Properties"]
@@ -209,11 +225,12 @@ def test_data_is_retained() -> None:
     assert [(r.get("Prefix"), r.get("ExpirationInDays")) for r in rules] == [
         ("reports/", 365),
         ("summary/", 1),
+        ("audit/", 365),
         (None, None),
     ]
-    assert rules[2]["NoncurrentVersionExpiration"]["NoncurrentDays"] == 1
+    assert rules[3]["NoncurrentVersionExpiration"]["NoncurrentDays"] == 1
     logs = [r["Properties"] for r in RESOURCES.values() if r["Type"] == "AWS::Logs::LogGroup"]
-    assert [group["RetentionInDays"] for group in logs] == [90, 90, 90]
+    assert [group["RetentionInDays"] for group in logs] == [90, 90, 90, 90]
 
 
 def test_limits() -> None:
@@ -268,3 +285,70 @@ def test_reception_failures_and_the_reach_of_the_roles() -> None:
         ("ProcessRole", "History"): [TABLE, f"{TABLE}/index/*"],
         ("ProcessRole", "FailureQueue"): ["queue"],
     }
+
+
+# Table of exceptions: who is not denied, by action. Everybody else is.
+EXCEPTION_ROWS: list[tuple[str, set[str]]] = [
+    ("Query", {"exceptions", "findings", "state", "pipeline", "breakglass"}),
+    ("PutItem", {"exceptions"}),
+    ("UpdateItem DeleteItem BatchWriteItem PartiQLInsert PartiQLUpdate PartiQLDelete", set()),
+    ("GetItem BatchGetItem ConditionCheckItem Scan PartiQLSelect SearchVectors", {"breakglass"}),
+    (
+        "CreateBackup ExportTableToPointInTime RestoreTableToPointInTime EnableKinesisStreamingDestination",
+        {"breakglass"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("actions", "expected"), EXCEPTION_ROWS)
+def test_exceptions_table_access(actions: str, expected: set[str]) -> None:
+    document = RESOURCES["ExceptionsTable"]["Properties"]["ResourcePolicy"]["PolicyDocument"]
+    policy = resolve(document)["Statement"]
+    assert {statement["Effect"] for statement in policy} == {"Deny"}
+    # The table has no index: the policy names the table only.
+    assert all(statement["Resource"] == [EXCEPTIONS] for statement in policy)
+    for action in actions.split():
+        assert {who for who in PRINCIPALS if not denied(policy, who, f"dynamodb:{action}", EXCEPTIONS)} == expected
+
+
+def test_the_exceptions_table_is_created_last_and_kept() -> None:
+    table = RESOURCES["ExceptionsTable"]
+    last = ["ReportsBucketPolicy", "HistoryTable", "ProcessFunction", "IngestStage", "PipelineResourcePolicy"]
+    assert table["DependsOn"] == last
+    properties = table["Properties"]
+    assert properties["DeletionProtectionEnabled"] and properties["SSESpecification"] == {"SSEEnabled": True}
+    assert properties["PointInTimeRecoverySpecification"]["RecoveryPeriodInDays"] == 35
+    assert [key["AttributeName"] for key in properties["KeySchema"]] == ["PK", "SK"]
+    assert not {"GlobalSecondaryIndexes", "TimeToLiveSpecification"} & set(properties)
+
+
+def test_the_pipelines_ask_with_their_own_audience_and_only_read() -> None:
+    def properties(name: str) -> dict[str, Any]:
+        return RESOURCES[name]["Properties"]  # type: ignore[no-any-return]
+
+    route = properties("PipelineRoute")
+    assert (route["RouteKey"], route["AuthorizationType"]) == ("GET /v1/exceptions", "JWT")
+    assert route["AuthorizerId"] == {"Ref": "PipelineAuthorizer"}
+    jwt = properties("PipelineAuthorizer")["JwtConfiguration"]
+    assert jwt["Audience"] == ["nubesegura-findings-tracker-exceptions"]
+    assert jwt["Issuer"] == properties("IngestAuthorizer")["JwtConfiguration"]["Issuer"]
+    stage = RESOURCES["IngestStage"]
+    assert stage["DependsOn"] == ["IngestRoute", "PipelineRoute"]
+    limit = {"ThrottlingRateLimit": 5, "ThrottlingBurstLimit": 50}
+    assert stage["Properties"]["RouteSettings"] == {"GET /v1/exceptions": limit}
+
+    statements = properties("PipelineRole")["Policies"][0]["PolicyDocument"]["Statement"]
+    reach = {s["Sid"]: (s["Action"], resolve(s["Resource"])) for s in statements if s["Sid"] != "OwnLogs"}
+    table = f"arn:aws:dynamodb:us-east-2:{ACCOUNT}:table/tb-useast2-fndtrack-exceptions-org"
+    assert reach == {"ReadExceptions": ("dynamodb:Query", table)}
+    assert resolve(properties("PipelineRole")["RoleName"]) == "iamr-useast2-fndtrack-pipeline-org"
+    assert (properties("PipelineFunction")["MemorySize"], properties("PipelineFunction")["Timeout"]) == (256, 10)
+
+    assert "PipelineFunction" not in json.dumps(
+        [r for r in RESOURCES.values() if r["Type"] == "AWS::Lambda::Permission"]
+    )
+    allow, deny = properties("PipelineResourcePolicy")["PolicyDocument"]["Statement"]
+    source = allow["Condition"]["ArnLike"]["aws:SourceArn"]
+    assert source["Fn::Sub"].endswith("${IngestApi}/*/GET/v1/exceptions")
+    assert (deny["Effect"], deny["Principal"]) == ("Deny", "*")
+    assert deny["Condition"] == {"ArnNotLike": {"aws:SourceArn": source}}

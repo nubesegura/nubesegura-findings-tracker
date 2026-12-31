@@ -61,6 +61,7 @@ jobs:
           IDENTITY_STORE_ID: ${{ secrets.IDENTITY_STORE_ID }}
           SECOPS_GROUP_ID: ${{ secrets.SECOPS_GROUP_ID }}
           INSTANCE_KEY_ARN: ${{ secrets.INSTANCE_KEY_ARN }}
+          HOOKS_TABLE_KEY_ARN: ${{ secrets.HOOKS_TABLE_KEY_ARN }}
         run: bash scripts/changesets.sh mask
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:

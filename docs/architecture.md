@@ -1,8 +1,8 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are deployed (2026-12-28); the stage in use is `SiteStage` in `parameters/org.json`.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are deployed (2026-12-28); the stage in use is `SiteStage` in `parameters/org.json`. The exceptions and the API of the pipelines (rows EX) are not deployed yet.
 
-The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
+The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. That team also manages there the exceptions, and each repository can ask for its own. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
 ## How it works
 
@@ -10,7 +10,20 @@ The findings tracker receives the security scan reports of the repositories, kee
 2. It sends the report with the OIDC token of GitHub Actions. API Gateway verifies the token; the reception function checks the repository, its registered branch, the event and the content.
 3. The report is stored in a private bucket. That starts the processing function.
 4. The processing function compares the report with the open findings and records what appeared, what was solved and what came back. A finding closes only if the scan evaluated it and did not find it.
-5. A website on CloudFront. The user signs in with IAM Identity Center through Cognito, and each function reads the groups of the user live before it answers.
+5. A website on CloudFront. The user signs in with IAM Identity Center through Cognito, and each function reads the groups of the user live, on every call, before it answers.
+
+## Exceptions
+
+- `SecOps` registers exceptions of Checkov and software findings, with a last day at most 180 days ahead, and marks findings "false positive" or "revoked", which have none. A covered finding shows as accepted, false positive or revoked, and its deadline pauses.
+- All writes are in one function. It checks the session, the live group and the origin of the request, writes an audit record, makes one conditional write, writes the result and sends an email that names nothing. If the audit cannot be written, nothing changes.
+- The audit is in the reports bucket under `audit/`: that function only creates objects there, nobody overwrites or deletes them, and the portal shows them in the page of the exception. The records of the table are never deleted; they end.
+- The reading functions read the exceptions and decide what covers each finding when they are asked, so an expiry needs no scan.
+
+## API of the pipelines
+
+1. A scan asks `GET /v1/exceptions?tool=<tool>` on the reception API, with a token of GitHub Actions of an audience of its own: that token cannot send a report, and the one that sends cannot ask.
+2. The function takes the repository only from the numeric IDs of the token, accepts it only if it is registered and the event is `push`, `schedule`, `workflow_dispatch` or `pull_request`, and returns its exceptions in force, without reasons or authors.
+3. The scan compares its findings with the answer. Without a usable answer it compares with no exception.
 
 ## Decisions
 
@@ -28,27 +41,33 @@ The findings tracker receives the security scan reports of the repositories, kee
 | D10 | Encryption with keys that AWS manages (SSE-S3 in the site bucket, which holds only public files) | No other account reads the data; an own key is a fixed cost | Own KMS key |
 | D12 | The website disables itself when its downloads pass a threshold | Limits the cost of an attack without a fixed charge | Web ACL; only a notice |
 | D11 | No VPC and nothing that charges by the hour | Little load and a small budget | - |
+| D13 | The writes of the portal are in one function apart | No function that reads holds a permission to write | Writes in the reading functions |
+| D14 | Audit in the reports bucket, create only | The bucket already denies deletion and can require "create only" | A table; a log group |
+| D15 | Exceptions of the pipelines on the reception API, with another audience | One public API; a token serves one purpose | Another API; one audience |
 
 ## Resource inventory
 
 Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resolved at deployment. Every resource that accepts tags has `team-owner=nube-segura`, `project-name=nubesegura-findings-tracker`, `app-name=findings-tracker`, `repo-name=nubesegura-findings-tracker` and `env-type=org`. There is one environment.
 
-**When:** S1, S2, S3 = stage; AD = own address, after S3.
+**When:** S1, S2, S3 = stage; AD = own address, after S3; EX = exceptions, not deployed yet.
 
 ### Stack `stk-useast2-fndtrack-core-org` (us-east-2)
 
 | Resource | Type | Planned name | Key settings | When |
 |---|---|---|---|---|
-| Reports bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-reports-<account-id>-org` | `reports/`; private, SSE-KMS with the AWS managed key and bucket key, versioning, 365 days on `reports/`, 1 day on the retired `summary/`, old versions 1 day; retained | S1 |
-| Reports bucket policy | `AWS::S3::BucketPolicy` | - | TLS required; closed list of principals; the security team reads no object | S1 |
+| Reports bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-reports-<account-id>-org` | `reports/`; private, SSE-KMS with the AWS managed key and bucket key, versioning, 365 days on `reports/` and on `audit/` (audit of the exceptions), 1 day on the retired `summary/`, old versions 1 day; retained | S1 |
+| Reports bucket policy | `AWS::S3::BucketPolicy` | - | TLS required; closed list of principals; the security team reads no object directly; `audit/` is create only | S1, EX |
 | Access log bucket | `AWS::S3::Bucket` | `bckt-useast2-fndtrack-accesslogs-<account-id>-org` | Private, SSE-S3, versioning, 90 days | S1 |
 | History table | `AWS::DynamoDB::Table` | `tb-useast2-fndtrack-history-org` | On demand, `PK` and `SK`, index `gsi1`, AWS managed KMS key, recovery 35 days, deletion protection, resource policy for the table and its index; retained | S1 |
-| Reception API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-ingest-org` | HTTP API, one route: `POST /v1/reports` | S1 |
+| Exceptions table | `AWS::DynamoDB::Table` | `tb-useast2-fndtrack-exceptions-org` | On demand, `PK` and `SK`, AWS managed KMS key, recovery 35 days, deletion protection, resource policy: one function writes, nobody updates or deletes; retained; created last | EX |
+| Reception API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-ingest-org` | HTTP API: `POST /v1/reports` and `GET /v1/exceptions` | S1, EX |
 | Reception authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-ingest-org` | JWT, issuer of GitHub Actions, own audience | S1 |
-| Reception stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 50; JSON access log | S1 |
+| Pipeline authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-pipeline-org` | JWT, issuer of GitHub Actions, another audience | EX |
+| Reception stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 50; `GET /v1/exceptions` 5 per second, burst 50; JSON access log | S1, EX |
 | Reception function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-ingest-org` | Python 3.14, arm64, 512 MB, 15 s | S1 |
 | Processing function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-process-org` | Python 3.14, arm64, 512 MB, 120 s; started by objects in `reports/`; 2 retries, then the failure queue | S1 |
-| Registry layer | `AWS::Serverless::LayerVersion` | `lyr-useast2-fndtrack-registry-org` | `config/repositories.json` at `/opt` for both functions; a change of the list publishes a new version | S1 |
+| Pipeline function, role, log group and resource policy | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup`, `AWS::Lambda::ResourcePolicy` | `fnc-`, `iamr-useast2-fndtrack-pipeline-org` | Python 3.14, arm64, 256 MB, 10 s; only queries the exceptions table; only its route invokes it; logs 90 days, retained | EX |
+| Registry layer | `AWS::Serverless::LayerVersion` | `lyr-useast2-fndtrack-registry-org` | `config/repositories.json` at `/opt` for its functions; a change of the list publishes a new version | S1 |
 | Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{ingest,process}-org` | One per function, permissions boundary | S1 |
 | Failure queue | `AWS::SQS::Queue` | `sqs-useast2-fndtrack-process-dlq-org` | SSE-SQS, 14 days, TLS required | S1 |
 | Function logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{ingest,process}-org` | 90 days, no content | S1 |
@@ -73,18 +92,22 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2
 | SAML provider | `AWS::Cognito::UserPoolIdentityProvider` | `IdentityCenter` | Metadata address from a `NoEcho` parameter | S2 |
 | App client | `AWS::Cognito::UserPoolClient` | `cgnc-useast2-fndtrack-org` | Public, code with PKCE, scope `openid`, one provider, exact callback and logout addresses, access and ID tokens of 5 minutes, refresh token of 60 minutes with revocation | S2 |
 | Login domain | `AWS::Cognito::UserPoolDomain` | Prefix, set as a parameter | Hosted login, classic version | S2 |
-| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API, only `GET`; the routes of the state, findings and report functions | S2 |
+| Portal API | `AWS::ApiGatewayV2::Api` | `apig-useast2-fndtrack-portal-org` | HTTP API: `GET` routes to the state, findings and report functions; `POST` routes to the exceptions function | S2, EX |
 | Portal authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-portal-org` | JWT of the user pool, on every route | S2 |
-| Portal integrations, routes and permissions | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | Each route invokes its function; each permission admits only one route | S2, S3 |
+| Portal integrations, routes and permissions | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | Each route invokes its function; each permission admits only one route | S2, S3, EX |
+| Edge guard of the API | `AWS::CloudFront::Function` | `cff-useast2-fndtrack-api-guard-org` | On `/api/*`: `GET`, and `POST` on the listed paths with a declared body of 1 to 8192 bytes | EX |
+| Exceptions function, role and log group | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup` | `fnc-`, `iamr-useast2-fndtrack-exceptions-org` | Python 3.14, arm64, 512 MB, 15 s; the only writer: puts in the exceptions table, creates audit objects, publishes in the alerts topic; logs 90 days, retained | EX |
+| Resource policy of the exceptions function | `AWS::Lambda::ResourcePolicy` | - | Its `POST` routes invoke it; every other invocation is denied | EX |
+| Exceptions alarm and its metric filter | `AWS::Logs::MetricFilter`, `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-exceptions-org` | One custom metric: a change that failed or was not fully recorded | EX |
 | Portal stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 20; JSON access log | S2 |
 | Registry layer of the portal | `AWS::Serverless::LayerVersion` | `lyr-useast2-fndtrack-registry-portal-org` | The same `config/repositories.json` as the layer of the core stack | S2 |
-| State function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-state-org` | Python 3.14, arm64, 512 MB, 15 s; `GET /api/state` | S2 |
-| Findings function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-findings-org` | The same; `GET /api/findings`, `/api/findings/{id}`, `/api/scans` | S3 |
+| State function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-state-org` | Python 3.14, arm64, 512 MB, 15 s; `GET /api/state`, with the covered findings apart | S2, EX |
+| Findings function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-findings-org` | The same; `GET /api/findings`, `/api/findings/{id}`, `/api/scans`, `/api/exceptions`, `/api/exceptions/{id}`, `/api/exception-form` | S3, EX |
 | Report function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-report-org` | The same; `GET /api/scans/{repository_id}/{tool}/{order}/report` | S3 |
 | Cut function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-cutoff-org` | Python 3.14, arm64, 256 MB, 120 s; disables the distribution and tells the alerts topic; 2 retries, then the failure record goes to the same topic | S2 |
 | Cut permission | `AWS::Lambda::Permission` | - | Only the topic of `us-east-1` invokes the cut function | S2 |
 | Cut role | `AWS::IAM::Role` | `iamr-useast2-fndtrack-cutoff-org` | Reads and updates only this distribution, publishes in the alerts topic; permissions boundary | S2 |
-| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states of the history table | S2, S3 |
+| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states and the active findings of the history table, and the exceptions; `findings` also reads the exceptions and `audit/` | S2, S3, EX |
 | Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state`, `findings`, `report` and the portal access are retained | S2, S3 |
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{portal5xx,portalcalls}-org` | Use the topic of the core stack | S2 |
 | Certificate, domain and mapping of the portal API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-portal-org` | TLS 1.2 minimum; `api.finding-tracker.nube-segura.com`; the AWS address closes in the site stage `own`; 2 expiry alarms (`alrm-useast2-fndtrack-portal-cert-{30,7}-org`) | AD |

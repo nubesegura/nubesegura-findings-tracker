@@ -18,6 +18,11 @@ from findings_tracker.domain.report import AUDIENCE, ScanOrder, Tool
 
 ALLOWED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 
+# The question for the exceptions has its own audience: the token that asks cannot send. It only reads, so a pull
+# request may ask too, from any ref and workflow file.
+EXCEPTIONS_AUDIENCE = "nubesegura-findings-tracker-exceptions"
+ASKING_EVENTS = ALLOWED_EVENTS | {"pull_request"}
+
 # The widths of `ScanOrder` limit the run number and attempt.
 _NUMBER = re.compile(r"[1-9][0-9]{0,19}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -51,6 +56,12 @@ class Sender:
     commit: str
     run_id: str
     order: ScanOrder
+
+
+@dataclass(frozen=True)
+class Asker:
+    repository_id: int
+    event: str
 
 
 def numeric_id(value: object) -> int | None:
@@ -107,3 +118,16 @@ def authorize(claims: Mapping[str, object], tool_name: object, registry: Registr
         _number(claims, "run_attempt", _MAX_RUN_ATTEMPT),
     )
     return Sender(repository, tool, commit, run_id, order)
+
+
+def authorize_question(claims: Mapping[str, object], registry: Registry, today: date) -> Asker:
+    """Who asks for its exceptions, or `ClaimError`."""
+    if _text(claims, "aud") != EXCEPTIONS_AUDIENCE:
+        raise ClaimError(ClaimCode.BAD_AUDIENCE)
+    repository = registry.find(_number(claims, "repository_owner_id"), _number(claims, "repository_id"), today)
+    if repository is None:
+        raise ClaimError(ClaimCode.NOT_LISTED)
+    event = _text(claims, "event_name")
+    if event not in ASKING_EVENTS:
+        raise ClaimError(ClaimCode.BAD_EVENT)
+    return Asker(repository.repository_id, event)

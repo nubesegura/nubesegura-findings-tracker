@@ -8,6 +8,7 @@ from typing import Any
 import boto3
 import pytest
 from moto import mock_aws
+from tests.backend.test_state_api import NoExceptions
 
 from findings_tracker.adapters.history_table import DynamoHistory
 from findings_tracker.adapters.state_reader import StateReader, create_client
@@ -51,8 +52,18 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         client.create_table(
             TableName=TABLE,
             BillingMode="PAY_PER_REQUEST",
-            AttributeDefinitions=[{"AttributeName": name, "AttributeType": "S"} for name, _ in keys],
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "G1PK", "G1SK")],
             KeySchema=[{"AttributeName": name, "KeyType": kind} for name, kind in keys],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "gsi1",
+                    "KeySchema": [
+                        {"AttributeName": "G1PK", "KeyType": "HASH"},
+                        {"AttributeName": "G1SK", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
         )
         yield client
 
@@ -73,7 +84,7 @@ def test_the_four_states_the_order_and_the_old_scan(client: Any) -> None:
         "provide-client-params.dynamodb", lambda params, model, **_: calls.append((model.name, dict(params)))
     )
 
-    state = ReadState(REGISTRY, StateReader(reader, TABLE), {4: "hidden"}, lambda: NOW)()
+    state = ReadState(REGISTRY, StateReader(reader, TABLE), NoExceptions(), {4: "hidden"}, lambda: NOW)()
 
     assert [(each.name, each.status.state) for each in state.repositories] == [
         ("hidden", RepositoryState.WITH_FINDINGS),
@@ -83,9 +94,9 @@ def test_the_four_states_the_order_and_the_old_scan(client: Any) -> None:
     ]
     assert state.repositories[0].status.open_by_severity == {Severity.HIGH: 2}
     assert [tool.old_by_days for tool in state.repositories[3].status.tools] == [None, 31]
-    assert [(name, params["ExpressionAttributeValues"], params["ConsistentRead"]) for name, params in calls] == [
-        ("Query", {":pk": {"S": "STATE"}}, True)
-    ]
+    queried = [(name, params["ExpressionAttributeValues"], params.get("ConsistentRead")) for name, params in calls]
+    # The index of the findings offers no consistent read.
+    assert queried == [("Query", {":pk": {"S": "STATE"}}, True), ("Query", {":pk": {"S": "ACTIVE"}}, None)]
 
 
 def half_written(stored: StreamRecord) -> StreamRecord:
@@ -107,7 +118,7 @@ def test_a_half_written_scan_never_reads_as_no_findings(
     store(client, "1", tool, half_written(before))
     registry = Registry(1, (repository(1, "sample"),))
 
-    [listed] = ReadState(registry, StateReader(client, TABLE), {}, lambda: NOW)().repositories
+    [listed] = ReadState(registry, StateReader(client, TABLE), NoExceptions(), {}, lambda: NOW)().repositories
 
     assert listed.status.state is expected
     [status] = [each for each in listed.status.tools if each.tool is tool]
@@ -120,11 +131,11 @@ def test_the_first_scan_of_a_tool_half_written_is_a_failed_one(client: Any) -> N
     store(client, "1", Tool.GITLEAKS, half_written(StreamRecord()))
     registry = Registry(1, (repository(1, "sample"),))
 
-    [listed] = ReadState(registry, StateReader(client, TABLE), {}, lambda: NOW)().repositories
+    [listed] = ReadState(registry, StateReader(client, TABLE), NoExceptions(), {}, lambda: NOW)().repositories
 
     assert listed.status.state is RepositoryState.SCAN_FAILED
 
 
 def test_a_table_that_does_not_answer_gives_no_state(client: Any) -> None:
     with pytest.raises(StoreUnavailableError):
-        ReadState(REGISTRY, StateReader(create_client(), "missing"), {}, lambda: NOW)()
+        ReadState(REGISTRY, StateReader(create_client(), "missing"), NoExceptions(), {}, lambda: NOW)()

@@ -1,0 +1,35 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 1,
+  "findings": [
+    {
+      "finding_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "repository_id": 1516158196,
+      "repository": "demo-web",
+      "tool": "gitleaks",
+      "rule": "generic-api-key",
+      "rule_name": null,
+      "severity": "high",
+      "state": "revoked",
+      "file": "src/sample.txt",
+      "line": 12,
+      "resource": null,
+      "package": null,
+      "versions": [],
+      "fix_versions": [],
+      "check_status": null,
+      "days_open": 6,
+      "overdue": false,
+      "opened_at": "2030-01-15T08:00:00+00:00",
+      "open_since": "2030-01-15T08:00:00+00:00",
+      "solved_at": null,
+      "cover": {
+        "id": "22222222222222222222222222222222",
+        "type": "revoked",
+        "until": null
+      },
+      "days_left": 30
+    }
+  ],
+  "next": null
+}

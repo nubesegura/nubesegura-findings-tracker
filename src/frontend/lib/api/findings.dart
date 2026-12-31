@@ -2,23 +2,45 @@
 /// comes from a report: it is only shown, never interpreted.
 library;
 
+import 'exceptions.dart';
 import 'json.dart';
 import 'state.dart';
 
 enum FindingStatus {
   open('open'),
   reopened('reopened'),
-  solved('solved');
+  solved('solved'),
+  accepted('accepted'),
+  falsePositive('false_positive'),
+  revoked('revoked');
 
   const FindingStatus(this.wire);
 
   final String wire;
+
+  /// An exception or a mark applies to it.
+  bool get covered =>
+      this == accepted || this == falsePositive || this == revoked;
+
+  /// Still to be seen to.
+  bool get isOpen => this == open || this == reopened;
 }
 
 enum EventType {
   opened('opened'),
   reopened('reopened'),
-  solved('solved');
+  solved('solved'),
+  acceptedUntil('accepted'),
+  dateChanged('date_changed'),
+  expired('expired'),
+  withdrawn('withdrawn'),
+  falsePositive('false_positive'),
+  revoked('revoked'),
+  undone('undone'),
+  countExceeded('count_exceeded'),
+
+  /// One that this version of the site does not know.
+  other('');
 
   const EventType(this.wire);
 
@@ -51,6 +73,33 @@ class FindingsFilter {
   };
 }
 
+int? _results(Object? value) => value == null ? null : count(value);
+
+/// The exception or mark that covers a finding.
+class Cover {
+  const Cover({required this.id, required this.until});
+
+  static Cover? fromJson(Object? json) {
+    if (json == null) return null;
+    if (json case {'id': final String id}) {
+      final String? until = json is Map<String, Object?>
+          ? optionalDay(json['until'])
+          : null;
+      // The id goes into an address.
+      if (!exceptionIdPattern.hasMatch(id)) {
+        throw const FormatException('invalid cover');
+      }
+      return Cover(id: id, until: until);
+    }
+    throw const FormatException('invalid cover');
+  }
+
+  final String id;
+
+  /// Null for a mark, which has no end date.
+  final String? until;
+}
+
 /// The whole identifier of a rule of the organization.
 final RegExp _organizationRule = RegExp(r'^SC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3}$');
 
@@ -73,6 +122,8 @@ class Finding {
     required this.versions,
     required this.daysOpen,
     required this.overdue,
+    this.cover,
+    this.results,
   });
 
   factory Finding.fromJson(Object? json) {
@@ -109,6 +160,8 @@ class Finding {
         versions: texts(versions),
         daysOpen: count(daysOpen),
         overdue: overdue,
+        cover: Cover.fromJson(json['cover']),
+        results: _results(json['count']),
       );
     }
     throw const FormatException('invalid finding');
@@ -130,6 +183,10 @@ class Finding {
   final List<String> versions;
   final int daysOpen;
   final bool overdue;
+  final Cover? cover;
+
+  /// Equal results at its place; null when the server does not say it.
+  final int? results;
 
   /// The page of the control of a Checkov rule of the organization, or null.
   /// The checked identifier is the only text of a report in the address.
@@ -167,18 +224,20 @@ class HistoryEvent {
     required this.type,
     required this.at,
     required this.commit,
+    this.until,
   });
 
   factory HistoryEvent.fromJson(Object? json) {
-    if (json case {
-      'type': final String type,
-      'at': final String at,
-      'commit': final String commit,
-    }) {
+    if (json case {'type': final String type, 'at': final String at}) {
       return HistoryEvent(
-        type: one(EventType.values, type, (v) => v.wire),
+        // A later server can add types: they never stop the detail.
+        type: EventType.values.firstWhere(
+          (EventType v) => v.wire == type,
+          orElse: () => EventType.other,
+        ),
         at: utcDate(at),
-        commit: commit,
+        commit: optionalText(json['commit']),
+        until: optionalDay(json['until']),
       );
     }
     throw const FormatException('invalid event');
@@ -186,7 +245,12 @@ class HistoryEvent {
 
   final EventType type;
   final DateTime at;
-  final String commit;
+
+  /// Null for what a person did here.
+  final String? commit;
+
+  /// The last day of the exception it speaks of.
+  final String? until;
 }
 
 class FindingDetail {

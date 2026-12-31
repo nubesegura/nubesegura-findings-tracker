@@ -1,0 +1,50 @@
+{
+  "register_software": {
+    "type": "software",
+    "repository_id": 1516158196,
+    "package": "samplelib",
+    "vulnerability": "SAMPLE-2030-0001",
+    "last_day": "2030-02-15",
+    "reason": "No fixed version yet."
+  },
+  "register_checkov": {
+    "type": "checkov",
+    "repository_id": 1516158250,
+    "rule": "SC-AWS-S3-002",
+    "branch": "main",
+    "resource": "AWS::S3::Bucket.Logs",
+    "last_day": "2030-02-15",
+    "reason": "No fixed version yet."
+  },
+  "change": {
+    "version": "1",
+    "last_day": "2030-02-25",
+    "reason": "No fixed version yet."
+  },
+  "withdraw": {
+    "version": "2"
+  },
+  "mark_false_positive": {
+    "mark": "false_positive",
+    "finding_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "confirmed_not_real": true,
+    "reason": "A sample value of the documentation."
+  },
+  "mark_scanned": {
+    "mark": "revoked",
+    "finding": {
+      "version": 1,
+      "repository_id": 1516158196,
+      "tool": "gitleaks",
+      "rule": "generic-api-key",
+      "file": "src/sample.txt",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "line": 12,
+      "count": 1
+    },
+    "reason": "The key was revoked in the provider."
+  },
+  "undo": {
+    "version": "1"
+  }
+}

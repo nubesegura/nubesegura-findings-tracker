@@ -155,6 +155,12 @@ class _Repository extends StatelessWidget {
         l10n.stateNotScanned,
         theme.colorScheme.onSurfaceVariant,
       ),
+      // Not green: a covered finding is not corrected.
+      RepositoryState.noOpenFindings => Mark(
+        Icons.rule,
+        l10n.stateNoOpenFindings,
+        theme.colorScheme.onSurfaceVariant,
+      ),
       RepositoryState.noFindings => Mark(
         Icons.check_circle,
         l10n.stateNoFindings,
@@ -174,6 +180,13 @@ class _Repository extends StatelessWidget {
     }
 
     final bool findings = open.values.any((int n) => n > 0);
+
+    final List<String> covered = <String>[
+      if (repository.accepted > 0) l10n.acceptedCount(repository.accepted),
+      if (repository.falsePositives > 0)
+        l10n.falsePositiveCount(repository.falsePositives),
+      if (repository.revoked > 0) l10n.revokedCount(repository.revoked),
+    ];
 
     final Widget summary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -198,8 +211,10 @@ class _Repository extends StatelessWidget {
                 if (!compact || open[severity]! > 0) Text(count(severity)),
             ],
           )
-        else if (repository.state != RepositoryState.noFindings)
+        else if (repository.state != RepositoryState.noFindings &&
+            repository.state != RepositoryState.noOpenFindings)
           Text(l10n.noOpenFindings),
+        if (covered.isNotEmpty) Text(covered.join(', ')),
       ],
     );
 

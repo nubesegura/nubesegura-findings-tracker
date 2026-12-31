@@ -19,6 +19,7 @@ from typing import Protocol
 from findings_tracker.application.migrate import IdentityVersionError, Move, StoredFinding, plan_migration
 from findings_tracker.application.severity import Round, Severities
 from findings_tracker.domain import identity
+from findings_tracker.domain.evidence import CheckovEvidence
 from findings_tracker.domain.history import (
     Change,
     Finding,
@@ -48,6 +49,9 @@ from findings_tracker.domain.report import (
 
 # Each failed attempt means that somebody else wrote the stream in the meantime.
 MAX_ATTEMPTS = 10
+# What the state of a stream keeps of the rules that ran: its item is read by every list and must stay small.
+MAX_STATE_RULES = 500
+MAX_RULE_LENGTH = 64
 _GZIP_FORMAT = 16 + zlib.MAX_WBITS
 
 
@@ -95,6 +99,8 @@ class StreamRecord:
     last_scan: ScanRecord | None = None
     open_by_severity: Mapping[Severity | None, int] = field(default_factory=dict)
     identity_version: int = field(default_factory=lambda: identity.IDENTITY_VERSION)
+    # Of the last processed Checkov scan: the rules that an exception can name.
+    rules_run: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,7 @@ class Update:
     scan: ScanRecord
     state: StreamState
     open_by_severity: Mapping[Severity | None, int]
+    rules_run: tuple[str, ...] = ()
 
 
 class History(Protocol):
@@ -184,6 +191,13 @@ def _severities_of(round_: Round, scan: Scan, findings: Sequence[Finding]) -> Ma
     observed = [o.identity.identifiers for o in scan.observations if isinstance(o.identity, PipAuditIdentity)]
     stored = [(f.identity.identifiers, f.is_open) for f in findings if isinstance(f.identity, PipAuditIdentity)]
     return round_.of_scan(observed, stored)
+
+
+def _rules_run(scan: Scan, otherwise: tuple[str, ...]) -> tuple[str, ...]:
+    """A scan that says nothing about rules leaves those of the one before it."""
+    if not isinstance(scan.evidence, CheckovEvidence):
+        return otherwise
+    return tuple(sorted(rule for rule in scan.evidence.rules_run if len(rule) <= MAX_RULE_LENGTH))[:MAX_STATE_RULES]
 
 
 def _open(compressed: bytes) -> bytes:
@@ -334,7 +348,10 @@ class Process:
         after |= {change.finding.key: change.finding for change in plan.changes}
         totals = Counter(f.severity for f in (after | {f.key: f for f in applied.values()}).values() if f.is_open)
         changes = [change for change in plan.changes if change.finding.key not in applied]
-        update = Update(pending, changes, plan.scan, plan.stream, totals)
+        rules = snapshot.record.rules_run
+        if plan.outcome is Outcome.PROCESSED:
+            rules = _rules_run(scan, rules)
+        update = Update(pending, changes, plan.scan, plan.stream, totals, rules)
         try:
             self._history.write(stream, snapshot.record, update)
         except ItemTooLargeError:
@@ -355,4 +372,4 @@ class Process:
         )
         state = StreamState(pending.order, snapshot.record.state.last_success_at)
         totals = Counter(item.finding.severity for item in snapshot.findings if item.finding.is_open)
-        return Update(pending, (), scan, state, totals)
+        return Update(pending, (), scan, state, totals, snapshot.record.rules_run)

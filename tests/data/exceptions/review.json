@@ -1,0 +1,37 @@
+{
+  "scope": {
+    "package": "samplelib",
+    "identifiers": [
+      "SAMPLE-2030-0001"
+    ]
+  },
+  "findings": [
+    {
+      "finding_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "repository_id": 1516158196,
+      "repository": "demo-web",
+      "tool": "pip-audit",
+      "rule": "SAMPLE-2030-0001",
+      "rule_name": null,
+      "severity": "high",
+      "state": "open",
+      "file": "requirements.txt",
+      "line": null,
+      "resource": null,
+      "package": "samplelib",
+      "versions": [
+        "1.0.0"
+      ],
+      "fix_versions": [],
+      "check_status": null,
+      "days_open": 20,
+      "overdue": false,
+      "opened_at": "2030-01-01T08:00:00+00:00",
+      "open_since": "2030-01-01T08:00:00+00:00",
+      "solved_at": null,
+      "cover": null,
+      "days_left": 10
+    }
+  ],
+  "total": 1
+}

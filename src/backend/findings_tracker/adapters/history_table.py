@@ -251,6 +251,8 @@ def _read_record(values: dict[str, Any]) -> StreamRecord:
             for name, count in values["open_by_severity"].items()
         },
         identity_version=int(values["identity_version"]),
+        # Items stored before the rules were kept do not have them.
+        rules_run=tuple(values.get("rules_run", ())),
     )
 
 
@@ -260,6 +262,7 @@ def _state_item(stream: Stream, record: StreamRecord) -> Item:
         {
             "version": record.version,
             "identity_version": record.identity_version,
+            "rules_run": list(record.rules_run),
             "last_order": str(state.last_order) if state.last_order else None,
             "last_success_at": _time(state.last_success_at),
             "pending": asdict(pending) | {"order": str(pending.order), "at": _time(pending.at)} if pending else None,
@@ -391,7 +394,13 @@ class DynamoHistory:
             actions = [self._action(item) for item in chunk]
             if number == len(chunks):
                 closed = StreamRecord(
-                    version + 1, update.state, None, update.scan, update.open_by_severity, read.identity_version
+                    version + 1,
+                    update.state,
+                    None,
+                    update.scan,
+                    update.open_by_severity,
+                    read.identity_version,
+                    update.rules_run,
                 )
                 actions.append(self._move(stream, version, closed))
                 actions.append(self._new(_scan_item(stream, update.scan)))

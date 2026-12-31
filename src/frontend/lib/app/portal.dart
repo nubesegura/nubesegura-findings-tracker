@@ -1,10 +1,44 @@
 import '../api/api_client.dart';
+import '../api/exceptions.dart';
 import '../api/findings.dart';
 import '../api/scans.dart';
 import '../session/session.dart';
 
-/// What every screen with a session shares. The filters live here, in memory,
-/// and never in the address.
+/// The known data the form of an exception starts with.
+class ExceptionDraft {
+  const ExceptionDraft({
+    required this.type,
+    this.repositoryId,
+    this.package = '',
+    this.vulnerability = '',
+    this.rule = '',
+    this.branch = '',
+    this.resource = '',
+    this.back,
+  });
+
+  final ExceptionType type;
+  final int? repositoryId;
+  final String package;
+  final String vulnerability;
+  final String rule;
+  final String branch;
+  final String resource;
+
+  /// The screen the form was opened from.
+  final String? back;
+}
+
+/// The finding that a mark is about to cover.
+class MarkDraft {
+  const MarkDraft({required this.mark, required this.finding});
+
+  final ExceptionType mark;
+  final Finding finding;
+}
+
+/// What every screen with a session shares. The filters and the drafts live
+/// here, in memory, and never in the address.
 class Portal {
   Portal({required this.session, required this.api});
 
@@ -14,4 +48,12 @@ class Portal {
   /// The conditions the lists open with.
   FindingsFilter findingsFilter = const FindingsFilter();
   ScansFilter scansFilter = const ScansFilter();
+  ExceptionQuery exceptionQuery = const ExceptionQuery();
+
+  /// Taken by the screen it opens.
+  ExceptionDraft? exceptionDraft;
+  MarkDraft? markDraft;
+
+  /// Asked before the form of an exception or a mark is left.
+  Future<bool> Function()? canLeave;
 }

@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/exceptions.dart';
 import '../api/findings.dart';
 import '../api/scans.dart';
 import '../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ import 'portal.dart';
 enum PortalDestination {
   repositories(repositoriesPath, Icons.folder_outlined, Icons.folder),
   findings(findingsPath, Icons.bug_report_outlined, Icons.bug_report),
+  exceptions(exceptionsPath, Icons.verified_user_outlined, Icons.verified_user),
   scans(scansPath, Icons.fact_check_outlined, Icons.fact_check);
 
   const PortalDestination(this.path, this.icon, this.selectedIcon);
@@ -26,6 +28,7 @@ enum PortalDestination {
   String label(AppLocalizations l10n) => switch (this) {
     PortalDestination.repositories => l10n.repositories,
     PortalDestination.findings => l10n.findings,
+    PortalDestination.exceptions => l10n.exceptions,
     PortalDestination.scans => l10n.scans,
   };
 }
@@ -110,13 +113,23 @@ class PortalShell extends StatelessWidget {
                   NavigationDestination(
                     icon: Icon(d.icon),
                     selectedIcon: Icon(d.selectedIcon),
-                    label: d.label(l10n),
+                    label:
+                        d == PortalDestination.repositories && _tight(context)
+                        ? l10n.repositoriesShort
+                        : d.label(l10n),
+                    tooltip: d.label(l10n),
                   ),
               ],
             )
           : null,
     );
   }
+
+  /// The whole labels of four destinations do not fit a narrow phone with
+  /// large text.
+  static bool _tight(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 400 &&
+      MediaQuery.textScalerOf(context).scale(10) > 11;
 
   Widget _rail(BuildContext context, PortalDestination current) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -147,6 +160,7 @@ class PortalShell extends StatelessWidget {
     if (next == destination) return;
     portal.findingsFilter = const FindingsFilter();
     portal.scansFilter = const ScansFilter();
+    portal.exceptionQuery = const ExceptionQuery();
     context.go(next.path);
   }
 }

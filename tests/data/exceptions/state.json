@@ -1,0 +1,64 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "repositories": [
+    {
+      "repository_id": 1516158250,
+      "name": "demo-tools",
+      "state": "with_findings",
+      "open_by_severity": {
+        "critical": 1,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "no_severity": 0
+      },
+      "covered": {
+        "accepted": 0,
+        "false_positive": 0,
+        "revoked": 0
+      },
+      "tools": [
+        {
+          "tool": "checkov",
+          "state": "finished",
+          "last_scan_at": "2030-01-21T12:00:00+00:00",
+          "last_success_at": "2030-01-21T12:00:00+00:00",
+          "old_by_days": null
+        }
+      ]
+    },
+    {
+      "repository_id": 1516158196,
+      "name": "demo-web",
+      "state": "no_open_findings",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "no_severity": 0
+      },
+      "covered": {
+        "accepted": 1,
+        "false_positive": 0,
+        "revoked": 1
+      },
+      "tools": [
+        {
+          "tool": "pip-audit",
+          "state": "finished",
+          "last_scan_at": "2030-01-21T12:00:00+00:00",
+          "last_success_at": "2030-01-21T12:00:00+00:00",
+          "old_by_days": null
+        },
+        {
+          "tool": "gitleaks",
+          "state": "finished",
+          "last_scan_at": "2030-01-21T12:00:00+00:00",
+          "last_success_at": "2030-01-21T12:00:00+00:00",
+          "old_by_days": null
+        }
+      ]
+    }
+  ]
+}

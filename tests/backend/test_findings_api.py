@@ -12,7 +12,7 @@ from typing import Any
 import boto3
 import pytest
 from moto import mock_aws
-from tests.backend.test_state_api import CLAIMS, ENVIRON, Directory, logged, member
+from tests.backend.test_state_api import CLAIMS, ENVIRON, Directory, NoExceptions, logged, member
 
 from findings_tracker.adapters.findings_reader import FindingsReader
 from findings_tracker.adapters.history_table import DynamoHistory
@@ -96,7 +96,7 @@ def event(route: str, query: dict[str, str] | None = None, claims: dict[str, str
 
 def get(cloud: Cloud, route: str, query: dict[str, str] | None = None, **path: str) -> tuple[int, Any]:
     reader = FindingsReader(cloud.client, TABLE)
-    app = build_findings(SETTINGS, Directory(member()), reader, lambda: NOW)
+    app = build_findings(SETTINGS, Directory(member()), reader, lambda: NOW, NoExceptions())
     response = app(event(f"GET /api/{route}", query, CLAIMS, **path))
     return response["statusCode"], json.loads(response["body"])
 
@@ -337,10 +337,14 @@ def test_a_report_that_cannot_be_delivered(cloud: Cloud, changes: dict[str, Any]
 def test_only_secops_reads_findings_and_reports(claims: dict[str, str], status: int) -> None:
     other = Directory(member(member=False))
     nothing: Any = object()  # any read would fail with 500
+    findings_app = build_findings(SETTINGS, other, nothing, None, nothing, nothing)
     for app, route in (
-        (build_findings(SETTINGS, other, nothing), "findings"),
-        (build_findings(SETTINGS, other, nothing), "findings/{id}"),
-        (build_findings(SETTINGS, other, nothing), "scans"),
+        (findings_app, "findings"),
+        (findings_app, "findings/{id}"),
+        (findings_app, "scans"),
+        (findings_app, "exceptions"),
+        (findings_app, "exceptions/{id}"),
+        (findings_app, "exception-form"),
         (build_report(SETTINGS, other, nothing, nothing), "scans/{repository_id}/{tool}/{order}/report"),
     ):
         response = app(event(f"GET /api/{route}", {"state": "invalid"}, claims))
@@ -397,7 +401,7 @@ def test_a_page_of_huge_rows_closes_before_the_answer_limit(cloud: Cloud) -> Non
     huge = [replace(each, key=FindingKey(1, each.finding_id)) for each in huge]
     cloud.seed(Stream(PUBLIC, Tool.PIP_AUDIT), *huge)
     reader = FindingsReader(cloud.client, TABLE)
-    app = build_findings(SETTINGS, Directory(member()), reader, lambda: NOW)
+    app = build_findings(SETTINGS, Directory(member()), reader, lambda: NOW, NoExceptions())
 
     seen: list[int] = []
     query: dict[str, str] | None = None

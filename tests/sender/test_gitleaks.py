@@ -114,6 +114,13 @@ def test_a_key_replaced_in_place_opens_and_stays_when_the_first_is_excluded(repo
     assert states(stream) == sorted([("key.pem", one, SOLVED), ("key.pem", two, OPEN)])
 
 
+def test_with_the_api_no_exclusion_of_the_repository_hides_a_key(repo: Repository) -> None:
+    first = repo.commit("app.txt", f"key = {key()}  # gitleaks:allow\n")
+    repo.exclude((first, "app.txt", "generic-api-key", 1))
+    report = repo.scan(exclude=False)
+    assert report["exclusions"] == [] and {row["file"] for row in report["findings"]} == {"app.txt"}
+
+
 def test_a_key_only_of_the_files_closes_only_with_its_exclusion(repo: Repository) -> None:
     stream = Stream()
     repo.commit("README.md", "sample\n")

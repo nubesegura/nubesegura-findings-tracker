@@ -5,12 +5,27 @@ library;
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/exception_rules.dart';
+import '../api/exceptions.dart';
 import '../api/findings.dart';
 import '../api/state.dart';
 import '../app/app_theme.dart';
 import '../l10n/app_localizations.dart';
 
 String formatDate(DateTime at) => DateFormat('d MMM y').format(at);
+
+/// A date of the contract, such as `25 Jan 2027`.
+String longDate(String date) => formatDate(parseDay(date)!);
+
+String typeLabel(AppLocalizations l10n, ExceptionType type) => switch (type) {
+  ExceptionType.checkov => l10n.typeCheckov,
+  ExceptionType.software => l10n.typeSoftware,
+  ExceptionType.falsePositive => l10n.typeFalsePositive,
+  ExceptionType.revoked => l10n.typeRevoked,
+};
+
+String repositoryLabel(AppLocalizations l10n, int? id, String? name) =>
+    name ?? l10n.privateRepository('$id');
 
 String formatMoment(DateTime at) =>
     "${DateFormat('d MMM y HH:mm').format(at)} UTC";
@@ -32,6 +47,9 @@ String statusLabel(AppLocalizations l10n, FindingStatus status) =>
       FindingStatus.open => l10n.findingOpen,
       FindingStatus.reopened => l10n.findingReopened,
       FindingStatus.solved => l10n.noLongerReported,
+      FindingStatus.accepted => l10n.filterAccepted,
+      FindingStatus.falsePositive => l10n.typeFalsePositive,
+      FindingStatus.revoked => l10n.typeRevoked,
     };
 
 class Mark extends StatelessWidget {
@@ -61,9 +79,15 @@ class Mark extends StatelessWidget {
 }
 
 class StatusMark extends StatelessWidget {
-  const StatusMark(this.status, {super.key});
+  const StatusMark(this.status, {super.key, this.until, this.utc = false});
+
+  /// Says that the date is in UTC: in a detail, not in the rows.
+  final bool utc;
 
   final FindingStatus status;
+
+  /// The last day of the exception that accepts it.
+  final String? until;
 
   @override
   Widget build(BuildContext context) {
@@ -77,8 +101,21 @@ class StatusMark extends StatelessWidget {
       ),
       // No success color: it does not prove a correction.
       FindingStatus.solved => (Icons.history, neutral),
+      // Nor for a covered one: it is not corrected.
+      FindingStatus.accepted => (Icons.event_available, neutral),
+      FindingStatus.falsePositive => (Icons.block, neutral),
+      FindingStatus.revoked => (Icons.key_off, neutral),
     };
-    return Mark(icon, statusLabel(AppLocalizations.of(context), status), color);
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    return Mark(
+      icon,
+      status == FindingStatus.accepted && until != null
+          ? l10n.acceptedUntil(
+              utc ? l10n.dateUtc(longDate(until!)) : longDate(until!),
+            )
+          : statusLabel(l10n, status),
+      color,
+    );
   }
 }
 
@@ -92,5 +129,54 @@ class OverdueMark extends StatelessWidget {
       AppLocalizations.of(context).overdue,
       Theme.of(context).colorScheme.error,
     );
+  }
+}
+
+/// When an exception or a mark ends, or how it ended.
+class EntryStateMark extends StatelessWidget {
+  const EntryStateMark(this.entry, {super.key, required this.now});
+
+  final ExceptionEntry entry;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ThemeData theme = Theme.of(context);
+    final Color neutral = theme.colorScheme.onSurfaceVariant;
+    final String? last = entry.lastDay;
+    return switch (entry.stateAt(now)) {
+      EntryState.inForce when last == null => Mark(
+        entry.type == ExceptionType.revoked ? Icons.key_off : Icons.block,
+        l10n.noEndDate,
+        neutral,
+      ),
+      EntryState.inForce when entry.expiresSoon(now) => Mark(
+        Icons.schedule,
+        l10n.expiresSoon(daysUntil(last!, now), longDate(last)),
+        theme.extension<StatusColors>()!.warning,
+      ),
+      EntryState.inForce => Mark(
+        Icons.event_available,
+        l10n.untilDate(longDate(last!)),
+        neutral,
+      ),
+      EntryState.expired => Mark(
+        Icons.event_busy,
+        last == null ? l10n.stateExpired : l10n.expiredOn(longDate(last)),
+        neutral,
+      ),
+      EntryState.withdrawn => Mark(
+        Icons.remove_circle_outline,
+        l10n.stateWithdrawn,
+        neutral,
+      ),
+      EntryState.undone => Mark(Icons.undo, l10n.stateUndone, neutral),
+      EntryState.notValid => Mark(
+        Icons.error_outline,
+        l10n.stateNotValid,
+        theme.colorScheme.error,
+      ),
+    };
   }
 }

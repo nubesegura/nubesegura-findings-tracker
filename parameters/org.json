@@ -6,5 +6,6 @@
   "SiteRequestThreshold": 50000,
   "DataMode": "real",
   "SiteDomainName": "finding-tracker.nube-segura.com",
-  "SiteStage": "own"
+  "SiteStage": "own",
+  "HooksExceptions": "off"
 }

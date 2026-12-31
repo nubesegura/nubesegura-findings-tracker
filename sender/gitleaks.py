@@ -80,10 +80,11 @@ def _write_files(git: Git, commit: str, folder: Path) -> tuple[int, str]:
     return count, ignored
 
 
-def _gitleaks(command: list[str], folder: Path, run: Run) -> tuple[list[dict[str, Any]], str]:
+def _gitleaks(command: list[str], folder: Path, run: Run, exclude: bool) -> tuple[list[dict[str, Any]], str]:
     """The rows of one scan and its log. It fails unless everything was read."""
     options = ["--redact=100", "--exit-code", str(LEAKS_FOUND), "--no-banner", "--no-color"]
     options += ["--report-format", "json", "--report-path", "-"]
+    options += [] if exclude else ["--ignore-gitleaks-allow"]
     done = execute([*command, *options], seconds=SCAN_SECONDS, cwd=folder, extra=NO_ATTRIBUTES, run=run)
     log = done.stderr.splitlines()
     if done.returncode not in (0, LEAKS_FOUND) or not all(_EXPECTED_LOG.fullmatch(line) for line in log):
@@ -169,8 +170,9 @@ class _Findings:
             self._add(leak, file, line, commit, commit, "files")
 
 
-def scan(binary: str, repository: Path, *, run: Run = subprocess.run) -> bytes:
-    """`binary` is the gitleaks program, by name or by path."""
+def scan(binary: str, repository: Path, *, run: Run = subprocess.run, exclude: bool = True) -> bytes:
+    """`binary` is the gitleaks program, by name or by path. Without `exclude`, no exclusion of the repository
+    applies."""
     found = shutil.which(binary)
     if not found:
         raise ScanFailed(FailureReason.SETUP_FAILED)
@@ -186,15 +188,15 @@ def scan(binary: str, repository: Path, *, run: Run = subprocess.run) -> bytes:
         git = _git(history, run)
         count, ignored = _write_files(git, commit, files)
         version = execute([program, "version"], seconds=GIT_SECONDS, cwd=files, run=run).stdout.strip()
-        of_history, log = _gitleaks([program, "git", ".", f"--log-opts={commit}"], history, run)
-        of_files, _ = _gitleaks([program, "dir", "."], files, run)
+        of_history, log = _gitleaks([program, "git", ".", f"--log-opts={commit}"], history, run, exclude)
+        of_files, _ = _gitleaks([program, "dir", "."], files, run, exclude)
         commits = _COMMITS.search(log)
         if not commits or not int(commits[1]) or not count:
             raise ScanFailed(FailureReason.EMPTY_SCOPE)
         findings = _Findings(git, commit)
         findings.of_history(of_history)
         findings.of_files(of_files)
-    exclusions = read_exclusions(ignored)
+    exclusions = read_exclusions(ignored) if exclude else []
     content = {
         "targets": {"commits": int(commits[1]), "files": count},
         "findings": apply_exclusions(findings.rows, exclusions),

@@ -7,6 +7,10 @@ from datetime import UTC, datetime
 
 FIELDS = (
     *("repository_id", "tool", "run", "result", "reason", "path", "changes", "unanswered", "variable", "error"),
+    # The question of a pipeline: the event that started the run and the entries answered.
+    *("trigger", "count"),
+    # A write of an exception or a mark: what it is, never what it covers.
+    *("type", "id"),
     # The access record of the portal (6.3): an opaque user, when it signed in, what it asked for and the result.
     *("route", "user", "signed_in", "reference"),
 )

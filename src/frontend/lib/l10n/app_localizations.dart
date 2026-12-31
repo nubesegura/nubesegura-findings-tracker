@@ -106,6 +106,12 @@ abstract class AppLocalizations {
   /// **'Repositories'**
   String get repositories;
 
+  /// No description provided for @repositoriesShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Repos.'**
+  String get repositoriesShort;
+
   /// No description provided for @account.
   ///
   /// In en, this message translates to:
@@ -603,6 +609,966 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No reports received yet'**
   String get noScans;
+
+  /// No description provided for @exceptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions'**
+  String get exceptions;
+
+  /// No description provided for @exception.
+  ///
+  /// In en, this message translates to:
+  /// **'Exception'**
+  String get exception;
+
+  /// No description provided for @newException.
+  ///
+  /// In en, this message translates to:
+  /// **'New exception'**
+  String get newException;
+
+  /// No description provided for @markFromScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark from a scan'**
+  String get markFromScan;
+
+  /// No description provided for @search.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get search;
+
+  /// No description provided for @type.
+  ///
+  /// In en, this message translates to:
+  /// **'Type'**
+  String get type;
+
+  /// No description provided for @control.
+  ///
+  /// In en, this message translates to:
+  /// **'Control'**
+  String get control;
+
+  /// No description provided for @typeCheckov.
+  ///
+  /// In en, this message translates to:
+  /// **'Checkov'**
+  String get typeCheckov;
+
+  /// No description provided for @typeSoftware.
+  ///
+  /// In en, this message translates to:
+  /// **'Software'**
+  String get typeSoftware;
+
+  /// No description provided for @typeFalsePositive.
+  ///
+  /// In en, this message translates to:
+  /// **'False positive'**
+  String get typeFalsePositive;
+
+  /// No description provided for @typeRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoked'**
+  String get typeRevoked;
+
+  /// No description provided for @stateInForce.
+  ///
+  /// In en, this message translates to:
+  /// **'In force'**
+  String get stateInForce;
+
+  /// No description provided for @stateExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired'**
+  String get stateExpired;
+
+  /// No description provided for @stateWithdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdrawn'**
+  String get stateWithdrawn;
+
+  /// No description provided for @filterAccepted.
+  ///
+  /// In en, this message translates to:
+  /// **'Accepted'**
+  String get filterAccepted;
+
+  /// No description provided for @stateUndone.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone'**
+  String get stateUndone;
+
+  /// No description provided for @stateNotValid.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid'**
+  String get stateNotValid;
+
+  /// No description provided for @noExceptions.
+  ///
+  /// In en, this message translates to:
+  /// **'No exceptions in force'**
+  String get noExceptions;
+
+  /// No description provided for @noExceptionMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No exceptions match. Clear the filters.'**
+  String get noExceptionMatches;
+
+  /// No description provided for @noExceptionsInState.
+  ///
+  /// In en, this message translates to:
+  /// **'No exceptions to show'**
+  String get noExceptionsInState;
+
+  /// No description provided for @hooksUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions of hooks are not available now. The list is incomplete.'**
+  String get hooksUnavailable;
+
+  /// No description provided for @untilDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Until {date}'**
+  String untilDate(String date);
+
+  /// No description provided for @expiresSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Last day today} =1{1 day left} other{{count} days left}} ({date})'**
+  String expiresSoon(int count, String date);
+
+  /// No description provided for @expiredOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired {date}'**
+  String expiredOn(String date);
+
+  /// No description provided for @noEndDate.
+  ///
+  /// In en, this message translates to:
+  /// **'No end date'**
+  String get noEndDate;
+
+  /// No description provided for @acceptedUntil.
+  ///
+  /// In en, this message translates to:
+  /// **'Accepted until {date}'**
+  String acceptedUntil(String date);
+
+  /// No description provided for @accept.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept for a time'**
+  String get accept;
+
+  /// No description provided for @falsePositive.
+  ///
+  /// In en, this message translates to:
+  /// **'False positive'**
+  String get falsePositive;
+
+  /// No description provided for @revoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoked'**
+  String get revoked;
+
+  /// No description provided for @seeException.
+  ///
+  /// In en, this message translates to:
+  /// **'See exception'**
+  String get seeException;
+
+  /// No description provided for @seeMark.
+  ///
+  /// In en, this message translates to:
+  /// **'See mark'**
+  String get seeMark;
+
+  /// No description provided for @change.
+  ///
+  /// In en, this message translates to:
+  /// **'Change'**
+  String get change;
+
+  /// No description provided for @withdraw.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw'**
+  String get withdraw;
+
+  /// No description provided for @undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
+  /// No description provided for @registerAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Register again'**
+  String get registerAgain;
+
+  /// No description provided for @lastDay.
+  ///
+  /// In en, this message translates to:
+  /// **'Last day'**
+  String get lastDay;
+
+  /// No description provided for @reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason'**
+  String get reason;
+
+  /// No description provided for @vulnerability.
+  ///
+  /// In en, this message translates to:
+  /// **'Vulnerability'**
+  String get vulnerability;
+
+  /// No description provided for @identifiers.
+  ///
+  /// In en, this message translates to:
+  /// **'Identifiers'**
+  String get identifiers;
+
+  /// No description provided for @branch.
+  ///
+  /// In en, this message translates to:
+  /// **'Branch'**
+  String get branch;
+
+  /// No description provided for @allResources.
+  ///
+  /// In en, this message translates to:
+  /// **'All resources'**
+  String get allResources;
+
+  /// No description provided for @commitName.
+  ///
+  /// In en, this message translates to:
+  /// **'Commit'**
+  String get commitName;
+
+  /// No description provided for @line.
+  ///
+  /// In en, this message translates to:
+  /// **'Line'**
+  String get line;
+
+  /// No description provided for @results.
+  ///
+  /// In en, this message translates to:
+  /// **'Results at this place'**
+  String get results;
+
+  /// No description provided for @createdBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered by'**
+  String get createdBy;
+
+  /// No description provided for @updatedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed by'**
+  String get updatedBy;
+
+  /// No description provided for @pipelineNotUsing.
+  ///
+  /// In en, this message translates to:
+  /// **'Its pipeline does not use this exception yet'**
+  String get pipelineNotUsing;
+
+  /// No description provided for @coveredFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'Findings it covers'**
+  String get coveredFindings;
+
+  /// No description provided for @noMatchingFinding.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching finding'**
+  String get noMatchingFinding;
+
+  /// No description provided for @hooksNoFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'Hooks do not send findings here'**
+  String get hooksNoFindings;
+
+  /// No description provided for @moreFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 more finding} other{{count} more findings}}'**
+  String moreFindings(int count);
+
+  /// No description provided for @audit.
+  ///
+  /// In en, this message translates to:
+  /// **'Audit'**
+  String get audit;
+
+  /// No description provided for @auditRegister.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered'**
+  String get auditRegister;
+
+  /// No description provided for @auditChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed'**
+  String get auditChange;
+
+  /// No description provided for @auditWithdraw.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdrawn'**
+  String get auditWithdraw;
+
+  /// No description provided for @auditMark.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked'**
+  String get auditMark;
+
+  /// No description provided for @auditUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone'**
+  String get auditUndo;
+
+  /// No description provided for @auditDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get auditDone;
+
+  /// No description provided for @auditRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'Refused'**
+  String get auditRefused;
+
+  /// No description provided for @auditNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed'**
+  String get auditNotConfirmed;
+
+  /// No description provided for @noAudit.
+  ///
+  /// In en, this message translates to:
+  /// **'No audit records'**
+  String get noAudit;
+
+  /// No description provided for @exceptionNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This exception does not exist'**
+  String get exceptionNotFound;
+
+  /// No description provided for @goToExceptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to exceptions'**
+  String get goToExceptions;
+
+  /// No description provided for @viewException.
+  ///
+  /// In en, this message translates to:
+  /// **'View exception'**
+  String get viewException;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @backToEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to edit'**
+  String get backToEdit;
+
+  /// No description provided for @choose.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose'**
+  String get choose;
+
+  /// No description provided for @fieldProblem.
+  ///
+  /// In en, this message translates to:
+  /// **'{field}: {problem}'**
+  String fieldProblem(String field, String problem);
+
+  /// No description provided for @checking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking...'**
+  String get checking;
+
+  /// No description provided for @registering.
+  ///
+  /// In en, this message translates to:
+  /// **'Registering...'**
+  String get registering;
+
+  /// No description provided for @saving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving...'**
+  String get saving;
+
+  /// No description provided for @marking.
+  ///
+  /// In en, this message translates to:
+  /// **'Marking...'**
+  String get marking;
+
+  /// No description provided for @checkRegistration.
+  ///
+  /// In en, this message translates to:
+  /// **'Check before you register'**
+  String get checkRegistration;
+
+  /// No description provided for @checkChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the change'**
+  String get checkChange;
+
+  /// No description provided for @writeNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Not found. Reload and try again. Nothing changed.'**
+  String get writeNotFound;
+
+  /// No description provided for @dateUtc.
+  ///
+  /// In en, this message translates to:
+  /// **'{date} (UTC)'**
+  String dateUtc(String date);
+
+  /// No description provided for @everyBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'It applies to every branch.'**
+  String get everyBranch;
+
+  /// No description provided for @everyResource.
+  ///
+  /// In en, this message translates to:
+  /// **'It applies to every resource of this rule.'**
+  String get everyResource;
+
+  /// No description provided for @branchHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'A branch name, or * for every branch.'**
+  String get branchHelp;
+
+  /// No description provided for @resourceOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Resource (optional)'**
+  String get resourceOptional;
+
+  /// No description provided for @dateFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'YYYY-MM-DD'**
+  String get dateFormat;
+
+  /// No description provided for @openCalendar.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the calendar'**
+  String get openCalendar;
+
+  /// No description provided for @quickWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'1 week'**
+  String get quickWeek;
+
+  /// No description provided for @quickMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'1 month'**
+  String get quickMonth;
+
+  /// No description provided for @quickThreeMonths.
+  ///
+  /// In en, this message translates to:
+  /// **'3 months'**
+  String get quickThreeMonths;
+
+  /// No description provided for @quickMaximum.
+  ///
+  /// In en, this message translates to:
+  /// **'Maximum ({days} days)'**
+  String quickMaximum(int days);
+
+  /// No description provided for @lastDateAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {date}, in {days} days (UTC).'**
+  String lastDateAllowed(String date, int days);
+
+  /// No description provided for @reasonHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Do not write secrets or personal data.'**
+  String get reasonHelp;
+
+  /// No description provided for @reasonCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count}/{max}'**
+  String reasonCount(int count, int max);
+
+  /// No description provided for @reviewException.
+  ///
+  /// In en, this message translates to:
+  /// **'Review exception'**
+  String get reviewException;
+
+  /// No description provided for @registerException.
+  ///
+  /// In en, this message translates to:
+  /// **'Register exception'**
+  String get registerException;
+
+  /// No description provided for @identifiersAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added from the findings: {names}'**
+  String identifiersAdded(String names);
+
+  /// No description provided for @findingsCovered.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It covers 1 finding now} other{It covers {count} findings now}}'**
+  String findingsCovered(int count);
+
+  /// No description provided for @noFindingMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No finding matches: check the values'**
+  String get noFindingMatches;
+
+  /// No description provided for @registered.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered. The pipelines use it from their next scan.'**
+  String get registered;
+
+  /// No description provided for @duplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'An equal exception is in force until {date}. Change it instead.'**
+  String duplicate(String date);
+
+  /// No description provided for @duplicateMark.
+  ///
+  /// In en, this message translates to:
+  /// **'An equal one is in force. Change it instead.'**
+  String get duplicateMark;
+
+  /// No description provided for @openIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Open it'**
+  String get openIt;
+
+  /// No description provided for @nothingChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changed. Try again.'**
+  String get nothingChanged;
+
+  /// No description provided for @nothingChangedReference.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changed. Try again. Reference: {reference}'**
+  String nothingChangedReference(String reference);
+
+  /// No description provided for @notConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed. It may have been saved: check before you try again.'**
+  String get notConfirmed;
+
+  /// No description provided for @notConfirmedReference.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed. It may have been saved: check before you try again. Reference: {reference}'**
+  String notConfirmedReference(String reference);
+
+  /// No description provided for @emailNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'The email was not sent.'**
+  String get emailNotSent;
+
+  /// No description provided for @discardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard what you wrote?'**
+  String get discardTitle;
+
+  /// No description provided for @discardMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'It is not saved anywhere.'**
+  String get discardMessage;
+
+  /// No description provided for @discard.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get discard;
+
+  /// No description provided for @keepEditing.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep editing'**
+  String get keepEditing;
+
+  /// No description provided for @changeException.
+  ///
+  /// In en, this message translates to:
+  /// **'Change exception'**
+  String get changeException;
+
+  /// No description provided for @reviewChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Review change'**
+  String get reviewChange;
+
+  /// No description provided for @saveChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Save change'**
+  String get saveChange;
+
+  /// No description provided for @before.
+  ///
+  /// In en, this message translates to:
+  /// **'Before: {value}'**
+  String before(String value);
+
+  /// No description provided for @after.
+  ///
+  /// In en, this message translates to:
+  /// **'After: {value}'**
+  String after(String value);
+
+  /// No description provided for @noDifference.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the date or the reason.'**
+  String get noDifference;
+
+  /// No description provided for @changeSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Change saved.'**
+  String get changeSaved;
+
+  /// No description provided for @changedByAnother.
+  ///
+  /// In en, this message translates to:
+  /// **'This exception changed. These are its present values.'**
+  String get changedByAnother;
+
+  /// No description provided for @withdrawTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw this exception?'**
+  String get withdrawTitle;
+
+  /// No description provided for @withdrawMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Its findings may be open again.'**
+  String get withdrawMessage;
+
+  /// No description provided for @keepIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it'**
+  String get keepIt;
+
+  /// No description provided for @withdrawException.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw exception'**
+  String get withdrawException;
+
+  /// No description provided for @withdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdrawn. Its findings may be open again.'**
+  String get withdrawn;
+
+  /// No description provided for @undoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo this mark?'**
+  String get undoTitle;
+
+  /// No description provided for @undoMark.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo mark'**
+  String get undoMark;
+
+  /// No description provided for @undone.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone. Its findings may be open again.'**
+  String get undone;
+
+  /// No description provided for @markTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark a finding'**
+  String get markTitle;
+
+  /// No description provided for @mark.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark'**
+  String get mark;
+
+  /// No description provided for @pasteJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Finding printed by the scan (JSON)'**
+  String get pasteJson;
+
+  /// No description provided for @notAFinding.
+  ///
+  /// In en, this message translates to:
+  /// **'This is not a finding printed by the scan'**
+  String get notAFinding;
+
+  /// No description provided for @secretWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'A real secret must be revoked, never marked as a false positive.'**
+  String get secretWarning;
+
+  /// No description provided for @notReal.
+  ///
+  /// In en, this message translates to:
+  /// **'It is not real'**
+  String get notReal;
+
+  /// No description provided for @confirmNotReal.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm that it is not real.'**
+  String get confirmNotReal;
+
+  /// No description provided for @revokedNote.
+  ///
+  /// In en, this message translates to:
+  /// **'The portal cannot check that the secret was revoked.'**
+  String get revokedNote;
+
+  /// No description provided for @revokedOnlySecrets.
+  ///
+  /// In en, this message translates to:
+  /// **'Only a secret found by gitleaks can be marked as revoked.'**
+  String get revokedOnlySecrets;
+
+  /// No description provided for @marksResults.
+  ///
+  /// In en, this message translates to:
+  /// **'It marks the {count} results at this place.'**
+  String marksResults(int count);
+
+  /// No description provided for @markNoEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'It has no end date. It can be undone.'**
+  String get markNoEnd;
+
+  /// No description provided for @markedFalsePositive.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as a false positive.'**
+  String get markedFalsePositive;
+
+  /// No description provided for @markedRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as revoked.'**
+  String get markedRevoked;
+
+  /// No description provided for @alreadyCovered.
+  ///
+  /// In en, this message translates to:
+  /// **'This finding is already covered.'**
+  String get alreadyCovered;
+
+  /// No description provided for @errorRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a value.'**
+  String get errorRequired;
+
+  /// No description provided for @errorChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose one.'**
+  String get errorChoose;
+
+  /// No description provided for @errorFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'This value is not valid.'**
+  String get errorFormat;
+
+  /// No description provided for @errorWildcard.
+  ///
+  /// In en, this message translates to:
+  /// **'Wildcards are not allowed.'**
+  String get errorWildcard;
+
+  /// No description provided for @errorNotInCatalog.
+  ///
+  /// In en, this message translates to:
+  /// **'This value is not registered.'**
+  String get errorNotInCatalog;
+
+  /// No description provided for @errorDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a date as YYYY-MM-DD.'**
+  String get errorDate;
+
+  /// No description provided for @errorDatePast.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose today or a later day.'**
+  String get errorDatePast;
+
+  /// No description provided for @errorDateLast.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose at most {days} days from today.'**
+  String errorDateLast(int days);
+
+  /// No description provided for @errorReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Write {min} to {max} characters.'**
+  String errorReason(int min, int max);
+
+  /// No description provided for @errorReasonLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Write it in one line.'**
+  String get errorReasonLine;
+
+  /// No description provided for @errorReasonHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove hidden or control characters.'**
+  String get errorReasonHidden;
+
+  /// No description provided for @errorReasonEmoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove combined emoji.'**
+  String get errorReasonEmoji;
+
+  /// No description provided for @errorTooMany.
+  ///
+  /// In en, this message translates to:
+  /// **'It has changed too many times. Withdraw it and register another.'**
+  String get errorTooMany;
+
+  /// No description provided for @eventDateChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Date changed, until {date}'**
+  String eventDateChanged(String date);
+
+  /// No description provided for @eventExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Open again (expired)'**
+  String get eventExpired;
+
+  /// No description provided for @eventWithdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Open again (withdrawn)'**
+  String get eventWithdrawn;
+
+  /// No description provided for @eventUndone.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone'**
+  String get eventUndone;
+
+  /// No description provided for @eventCountExceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Open again: more results than marked'**
+  String get eventCountExceeded;
+
+  /// No description provided for @eventOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other change'**
+  String get eventOther;
+
+  /// No description provided for @stateNoOpenFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'No open findings'**
+  String get stateNoOpenFindings;
+
+  /// No description provided for @acceptedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} accepted'**
+  String acceptedCount(int count);
+
+  /// No description provided for @falsePositiveCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 false positive} other{{count} false positives}}'**
+  String falsePositiveCount(int count);
+
+  /// No description provided for @revokedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} revoked'**
+  String revokedCount(int count);
 }
 
 class _AppLocalizationsDelegate

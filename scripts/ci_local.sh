@@ -90,7 +90,7 @@ job_test() {
   if has_package; then
     coverage=(--cov --cov-report=term)
   fi
-  timeout 600 python -m pytest -q "${coverage[@]}"
+  timeout 840 python -m pytest -q "${coverage[@]}"
 }
 
 job_frontend() {

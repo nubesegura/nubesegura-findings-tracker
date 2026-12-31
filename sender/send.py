@@ -43,10 +43,11 @@ ATTEMPT_OFFSETS = (0, 60, 240)
 REQUEST_SECONDS = 30.0
 MAX_ANSWER_BYTES = 64 * 1024
 
-type Transport = Callable[[str, str, Mapping[str, str], bytes | None], tuple[int, bytes]]
+# Method, address, headers and body; the question of `ask` also gives `seconds` and `limit`.
+type Transport = Callable[..., tuple[int, bytes]]
 
 
-def _https_parts(url: str) -> SplitResult:
+def https_parts(url: str) -> SplitResult:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.fragment:
         raise ValueError("not an https address")
@@ -60,10 +61,11 @@ def https_request(
     body: bytes | None,
     *,
     seconds: float = REQUEST_SECONDS,
+    limit: int = MAX_ANSWER_BYTES,
     connect: Callable[..., HTTPConnection] = HTTPSConnection,
 ) -> tuple[int, bytes]:
     """One request with a limit for the whole of it. A redirect is an answer like any other: it is never followed."""
-    parts = _https_parts(url)
+    parts = https_parts(url)
     target = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
     answers: list[tuple[int, bytes]] = []
     errors: list[Exception] = []
@@ -74,7 +76,7 @@ def https_request(
             try:
                 connection.request(method, target, body=body, headers=dict(headers))
                 response = connection.getresponse()
-                answers.append((response.status, response.read(MAX_ANSWER_BYTES)))
+                answers.append((response.status, response.read(limit)))
             finally:
                 connection.close()
         except Exception as error:  # Raised again below: a thread would print it, with the token in some of them.
@@ -101,18 +103,18 @@ class Runtime:
     sleep: Callable[[float], None] = time.sleep
 
 
-def _repeatable(status: int | None) -> bool:
+def repeatable(status: int | None) -> bool:
     """`None` is a network error."""
     return status is None or status == 429 or status >= 500
 
 
-def _token(audience: str, runtime: Runtime) -> tuple[int, str]:
+def request_token(audience: str, runtime: Runtime) -> tuple[int, str]:
     url = runtime.environ[TOKEN_URL_VARIABLE]
     url += ("&" if "?" in url else "?") + f"audience={audience}"
     headers = {"Authorization": f"Bearer {runtime.environ[TOKEN_REQUEST_VARIABLE]}"}
     status, answer = runtime.transport("GET", url, headers, None)
     if status != 200:
-        if _repeatable(status):
+        if repeatable(status):
             return status, ""
         raise ValueError("no token")
     token = json.loads(answer)["value"]
@@ -134,7 +136,7 @@ def deliver(url: str, body: bytes, runtime: Runtime) -> tuple[int | None, list[i
         try:
             # A gzip file, not an encoded JSON: the reception only takes a body that reaches it as binary.
             headers = {"Content-Type": "application/gzip"}
-            status, token = _token(AUDIENCE, runtime)
+            status, token = request_token(AUDIENCE, runtime)
             if not token:
                 continue
             headers["Authorization"] = f"Bearer {token}"
@@ -142,7 +144,7 @@ def deliver(url: str, body: bytes, runtime: Runtime) -> tuple[int | None, list[i
             status = posts[-1] = runtime.transport("POST", url, headers, body)[0]
         except OSError, HTTPException:
             status = None
-        if not _repeatable(status):
+        if not repeatable(status):
             break
     return status, posts[:-1]
 
@@ -166,7 +168,7 @@ def compressed_body(data: bytes, tool: Tool) -> tuple[bytes, FailureReason | Non
 
 def endpoint(environ: Mapping[str, str], tool: Tool) -> str:
     url = environ[URL_VARIABLE]
-    if _https_parts(url).query:
+    if https_parts(url).query:
         raise ValueError("the address has a query")
     return f"{url}?{TOOL_PARAMETER}={tool.value}"
 

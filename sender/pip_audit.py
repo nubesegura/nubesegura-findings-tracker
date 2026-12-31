@@ -75,10 +75,12 @@ def _audit(command: list[str], folder: Path, run: Run) -> list[dict[str, Any]]:
     return packages
 
 
-def scan(python: str, repository: Path, tracked: Sequence[str], *, run: Run = subprocess.run) -> bytes:
-    """`python` is the interpreter that has pip-audit installed."""
+def scan(
+    python: str, repository: Path, tracked: Sequence[str], *, run: Run = subprocess.run, exclude: bool = True
+) -> bytes:
+    """`python` is the interpreter that has pip-audit installed. Without `exclude`, `IGNORE_FILE` is not read."""
     tool = [python, "-I", "-m", "pip_audit"]
-    ignored = _ignored(repository)
+    ignored = _ignored(repository) if exclude else {}
     targets, findings, not_evaluated = [], list[PipAuditFinding](), list[PipAuditNotEvaluated]()
     not_scanned = list[str]()
     with tempfile.TemporaryDirectory() as scratch:

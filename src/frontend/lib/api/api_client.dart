@@ -4,10 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../session/session.dart';
+import 'exceptions.dart';
 import 'findings.dart';
 import 'json.dart';
 import 'scans.dart';
 import 'state.dart';
+import 'writes.dart';
 
 enum ApiFailureKind {
   forbidden,
@@ -29,7 +31,7 @@ class ApiFailure implements Exception {
   final String? reference;
 }
 
-/// Reads of the API of the same origin, with the ID token as bearer.
+/// Calls to the API of the same origin, with the ID token as bearer.
 class ApiClient {
   ApiClient({required this.session, required this.client});
 
@@ -37,6 +39,9 @@ class ApiClient {
 
   /// A report can have several megabytes.
   static const Duration _downloadTimeout = Duration(seconds: 60);
+
+  /// Longer than the 15 seconds the writing function has to answer.
+  static const Duration writeTimeout = Duration(seconds: 20);
 
   final Session session;
   final http.Client client;
@@ -63,6 +68,78 @@ class ApiClient {
     scansFromJson,
     query: <String, String>{...filter.query, 'cursor': ?cursor},
   );
+
+  Future<ExceptionList> exceptions() =>
+      _json('/api/exceptions', ExceptionList.fromJson);
+
+  Future<ExceptionDetail> exception(String id) => _json(
+    '/api/exceptions/${Uri.encodeComponent(id)}',
+    ExceptionDetail.fromJson,
+  );
+
+  Future<FormOptions> exceptionForm() =>
+      _json('/api/exception-form', FormOptions.fromJson);
+
+  /// What [body] would register. It writes nothing: a refusal comes as the
+  /// outcome of the registration would.
+  Future<(Review?, WriteOutcome?)> review(Map<String, Object?> body) async {
+    final http.Response response;
+    try {
+      response = await _post('/api/exceptions/review', body);
+    } on SessionEnded {
+      rethrow;
+    } on Exception {
+      return (null, const WriteRefused());
+    }
+    final Object? answer = _body(response);
+    if (response.statusCode == 200) {
+      try {
+        return (Review.fromJson(answer), null);
+      } on FormatException {
+        return (null, const WriteRefused());
+      }
+    }
+    final WriteOutcome outcome = response.statusCode == 403
+        ? _noAccess()
+        : readWrite(response.statusCode, answer);
+    // Nothing is written here, so nothing is left to confirm.
+    return (
+      null,
+      outcome is WriteNotConfirmed
+          ? WriteRefused(reference: outcome.reference)
+          : outcome,
+    );
+  }
+
+  Future<WriteOutcome> register(Map<String, Object?> body) =>
+      _write('/api/exceptions', body);
+
+  Future<WriteOutcome> change(
+    ExceptionEntry entry, {
+    required String lastDay,
+    required String reason,
+  }) => _write(
+    '/api/exceptions/${Uri.encodeComponent(entry.id)}/change',
+    <String, Object?>{
+      'version': entry.version,
+      'last_day': lastDay,
+      'reason': reason,
+    },
+  );
+
+  /// Withdraws an exception, or undoes a mark.
+  Future<WriteOutcome> end(ExceptionEntry entry) {
+    final String id = Uri.encodeComponent(entry.id);
+    return _write(
+      entry.type.isMark
+          ? '/api/marks/$id/undo'
+          : '/api/exceptions/$id/withdraw',
+      <String, Object?>{'version': entry.version},
+    );
+  }
+
+  Future<WriteOutcome> mark(Map<String, Object?> body) =>
+      _write('/api/marks', body);
 
   /// The original report of a scan. It travels as gzip and the browser opens it.
   Future<Uint8List> report(Scan scan) => _get(
@@ -138,6 +215,58 @@ class ApiClient {
     return client
         .get(url, headers: <String, String>{'Authorization': 'Bearer $token'})
         .timeout(timeout);
+  }
+
+  /// One write. Only the end of the session is thrown.
+  Future<WriteOutcome> _write(String path, Map<String, Object?> body) async {
+    try {
+      final http.Response response = await _post(path, body);
+      return response.statusCode == 403
+          ? _noAccess()
+          : readWrite(response.statusCode, _body(response));
+    } on SessionEnded {
+      rethrow;
+    } on SessionUnavailable {
+      // Nothing was sent.
+      return const WriteRefused();
+    } on Exception {
+      return const WriteNotConfirmed();
+    }
+  }
+
+  /// A 401 is answered before anything runs, so it is safe to send again.
+  Future<http.Response> _post(String path, Map<String, Object?> body) async {
+    final Uri url = Uri.parse('${session.browser.location.origin}$path');
+    Future<http.Response> send(String token) => client
+        .post(
+          url,
+          headers: <String, String>{
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(writeTimeout);
+    http.Response response = await send(await session.idToken());
+    if (response.statusCode == 401 && !session.justSignedIn) {
+      response = await send(await session.renew());
+    }
+    if (session.phase != SessionPhase.signedIn) throw const SessionEnded();
+    if (response.statusCode == 401) _rejected();
+    return response;
+  }
+
+  Object? _body(http.Response response) {
+    try {
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  WriteForbidden _noAccess() {
+    forbidden.value = true;
+    return const WriteForbidden();
   }
 
   Never _refused() {

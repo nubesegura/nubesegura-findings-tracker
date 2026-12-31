@@ -33,8 +33,10 @@ _ENTRY = Record(
         "allow_empty": ListOf(Choice((Tool.CHECKOV.value, Tool.PIP_AUDIT.value))),
         "test": Choice((True, False)),
         "test_until": Text(max_length=10, min_length=10, forbidden=r"[^0-9-]"),
+        # The tools whose pipelines ask this portal for their exceptions; it permits nothing.
+        "exceptions_api": ListOf(Choice(tuple(tool.value for tool in Tool))),
     },
-    optional=frozenset({"name", "allow_empty", "test", "test_until"}),
+    optional=frozenset({"name", "allow_empty", "test", "test_until", "exceptions_api"}),
 )
 _REGISTRY = Record({"repository_owner_id": _ID, "repositories": ListOf(_ENTRY)})
 
@@ -61,6 +63,7 @@ class Repository:
     test_until: date | None
     # The only branch whose reports are accepted.
     branch: str
+    exceptions_api: frozenset[Tool] = frozenset()
 
     @property
     def private(self) -> bool:
@@ -111,6 +114,7 @@ def _repository(entry: Mapping[str, Any]) -> Repository:
         allow_empty=allow_empty,
         test_until=test_until,
         branch=entry["branch"],
+        exceptions_api=frozenset(Tool(tool) for tool in entry.get("exceptions_api", [])),
     )
 
 

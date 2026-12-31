@@ -1,0 +1,26 @@
+{
+  "repositories": [
+    {
+      "repository_id": 1516158250,
+      "repository": "demo-tools",
+      "branch": "main",
+      "tools": [
+        "checkov"
+      ]
+    },
+    {
+      "repository_id": 1516158196,
+      "repository": "demo-web",
+      "branch": "main",
+      "tools": [
+        "pip-audit",
+        "gitleaks"
+      ]
+    }
+  ],
+  "checkov_rules": [
+    "SC-AWS-S3-001",
+    "SC-AWS-S3-002",
+    "SC-AWS-S3-005"
+  ]
+}

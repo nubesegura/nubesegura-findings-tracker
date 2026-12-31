@@ -172,6 +172,8 @@ def test_a_replacement_or_the_loss_of_data_stops_both_steps(tmp_path: Path) -> N
         [change("StateLogGroup", LOGS, "Remove", "")],
         [change("FindingsLogGroup", LOGS, "Remove", "")],
         [change("ReportLogGroup", LOGS, "Remove", "")],
+        [change("ExceptionsLogGroup", LOGS, "Remove", "")],
+        [change("PipelineLogGroup", LOGS, "Remove", "")],
         [change("Reports", "AWS::S3::Bucket", replacement="Conditional")],
         [change("Policy", "AWS::S3::BucketPolicy", "Remove", "")],
         [change("Queue", "AWS::SQS::Queue", replacement="True")],
@@ -274,6 +276,20 @@ def test_the_gates_reject(tmp_path: Path) -> None:
     ]
     for other in others:
         assert check([good | other]) != 0, other
+
+
+def test_the_whole_key_of_the_hooks_is_masked_and_passed_also_empty(tmp_path: Path) -> None:
+    key = f"arn:aws:kms:us-east-2:{'2' * 12}:key/99999999-2222-3333-4444-555555555555"
+    code, shown = run(tmp_path, "mask", extra={"HOOKS_TABLE_KEY_ARN": key})
+    masked = {line.removeprefix("::add-mask::") for line in shown.splitlines()}
+    assert code == 0 and {key, "2" * 12, key.rpartition("/")[2]} <= masked
+
+    for value in ("", key):
+        extra = {"PARAMETERS": deployed("own"), "OUTPUTS": CERTIFICATE, "HOOKS_TABLE_KEY_ARN": value}
+        assert run(tmp_path, "plan", extra=extra)[0] == 0
+        rows = json.loads((tmp_path / "portal.parameters").read_text())
+        passed = {r["ParameterKey"]: r["ParameterValue"] for r in rows}
+        assert (passed["HooksExceptions"], passed["HooksTableKeyArn"]) == ("off", value)
 
 
 def at_stage(tmp: Path, stage: str) -> Path:
