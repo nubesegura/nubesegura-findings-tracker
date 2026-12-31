@@ -1,6 +1,6 @@
 # Architecture - Findings Tracker
 
-> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are deployed (2026-12-28); the stage in use is `SiteStage` in `parameters/org.json`. The exceptions and the API of the pipelines (rows EX) are not deployed yet.
+> **Status:** design of the first version (draft). The core, portal and edge stacks are deployed (2026-12-26), with stage S3 (2026-12-28); the rows of the own address (AD) are deployed (2026-12-28); the stage in use is `SiteStage` in `parameters/org.json`. The exceptions and the API of the pipelines (rows EX) are deployed (2026-12-31).
 
 The findings tracker receives the security scan reports of the repositories, keeps the history of each finding and shows it, behind login, to the security team. That team also manages there the exceptions, and each repository can ask for its own. Diagrams (drafts): [components](architect_components.png) and [layers](architect_layers.png); sources in `architect_components.drawio`, `architect_layers.drawio` and `scripts/diagrams/`.
 
@@ -18,6 +18,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 - All writes are in one function. It checks the session, the live group and the origin of the request, writes an audit record, makes one conditional write, writes the result and sends an email that names nothing. If the audit cannot be written, nothing changes.
 - The audit is in the reports bucket under `audit/`: that function only creates objects there, nobody overwrites or deletes them, and the portal shows them in the page of the exception. The records of the table are never deleted; they end.
 - The reading functions read the exceptions and decide what covers each finding when they are asked, so an expiry needs no scan.
+- The list also shows the exceptions of the CloudFormation hooks, whose table is in another account. The portal only reads them; they are still managed with the command of the hooks repository (see the [runbook](runbook.md), "Exceptions of the hooks").
 
 ## API of the pipelines
 
@@ -49,7 +50,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 
 Names: `<acronym>-<region>-fndtrack[-<descriptor>]-org`. `<account-id>` is resolved at deployment. Every resource that accepts tags has `team-owner=nube-segura`, `project-name=nubesegura-findings-tracker`, `app-name=findings-tracker`, `repo-name=nubesegura-findings-tracker` and `env-type=org`. There is one environment.
 
-**When:** S1, S2, S3 = stage; AD = own address, after S3; EX = exceptions, not deployed yet.
+**When:** S1, S2, S3 = stage; AD = own address, after S3; EX = exceptions.
 
 ### Stack `stk-useast2-fndtrack-core-org` (us-east-2)
 
@@ -107,7 +108,7 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2
 | Cut function | `AWS::Serverless::Function` | `fnc-useast2-fndtrack-cutoff-org` | Python 3.14, arm64, 256 MB, 120 s; disables the distribution and tells the alerts topic; 2 retries, then the failure record goes to the same topic | S2 |
 | Cut permission | `AWS::Lambda::Permission` | - | Only the topic of `us-east-1` invokes the cut function | S2 |
 | Cut role | `AWS::IAM::Role` | `iamr-useast2-fndtrack-cutoff-org` | Reads and updates only this distribution, publishes in the alerts topic; permissions boundary | S2 |
-| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states and the active findings of the history table, and the exceptions; `findings` also reads the exceptions and `audit/` | S2, S3, EX |
+| Function roles | `AWS::IAM::Role` | `iamr-useast2-fndtrack-{state,findings,report}-org` | One per function, permissions boundary, live reads of the Identity Store; `state` queries only the states and the active findings of the history table, and the exceptions; `findings` also reads the exceptions and `audit/`, scans the table of the hooks and uses its key only through DynamoDB | S2, S3, EX |
 | Logs | `AWS::Logs::LogGroup` | `/aws/lambda/fnc-useast2-fndtrack-{state,findings,report,cutoff}-org`, `lg-useast2-fndtrack-portal-access-org` | 90 days, no content; those of `state`, `findings`, `report` and the portal access are retained | S2, S3 |
 | Alarms | `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-{portal5xx,portalcalls}-org` | Use the topic of the core stack | S2 |
 | Certificate, domain and mapping of the portal API | `AWS::CertificateManager::Certificate`, `AWS::ApiGatewayV2::DomainName`, `ApiMapping` | `acm-useast2-fndtrack-portal-org` | TLS 1.2 minimum; `api.finding-tracker.nube-segura.com`; the AWS address closes in the site stage `own`; 2 expiry alarms (`alrm-useast2-fndtrack-portal-cert-{30,7}-org`) | AD |
@@ -131,5 +132,6 @@ Template `templates/edge.yaml`, deployed. It takes the ID of the distribution fr
 | Assignment of `SecOps` to that application, groups and Identity Store | The identity repository of the organization |
 | Rules, their severity and the scanner | The rules repository of the organization |
 | Sending jobs | Each repository, with the action of this one |
+| Table of the exceptions of the hooks, its key and the policies that let the portal read it | The hooks repository of the organization (another account) |
 | DNS records | The DNS repository of the organization |
 | Severity of the vulnerabilities | OSV, public service |
