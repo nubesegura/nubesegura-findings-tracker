@@ -1,0 +1,35 @@
+{
+  "register": {
+    "type": "hook",
+    "account_id": "111111111111",
+    "region": "us-east-2",
+    "stack_name": "sample",
+    "control": "SC-AWS-S3-005",
+    "logical_id": "SampleBucketPolicy",
+    "last_day": "2030-02-15",
+    "reason": "No fixed version yet."
+  },
+  "register_whole_stack": {
+    "type": "hook",
+    "account_id": "111111111111",
+    "region": "us-east-2",
+    "stack_name": "sample",
+    "control": "SC-AWS-TAG-001",
+    "last_day": "2030-02-15",
+    "reason": "No fixed version yet."
+  },
+  "change": {
+    "last_day": "2030-02-25",
+    "reason": "No fixed version yet."
+  },
+  "register_nested": {
+    "type": "hook",
+    "account_id": "111111111111",
+    "region": "us-east-2",
+    "stack_name": "parent-Child-1A2B3C4D5E6F",
+    "control": "SC-AWS-S3-005",
+    "logical_id": "SampleBucketPolicy",
+    "last_day": "2030-02-15",
+    "reason": "No fixed version yet."
+  }
+}

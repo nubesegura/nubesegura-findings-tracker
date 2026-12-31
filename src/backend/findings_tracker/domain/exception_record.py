@@ -33,6 +33,8 @@ class RecordState(StrEnum):
     EXPIRED = "expired"
     WITHDRAWN = "withdrawn"
     UNDONE = "undone"
+    # Only a hook: the hooks ignore it, or cannot read it.
+    NOT_VALID = "not_valid"
 
 
 class Action(StrEnum):

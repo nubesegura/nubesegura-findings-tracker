@@ -1,7 +1,7 @@
 """The table of exceptions (design 2.1): one partition, read with consistent queries. The items of a repository share
 the prefix of their sort key. A write is one conditional attempt (`ExceptionsWriter`)."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from typing import Any
 
@@ -98,6 +98,21 @@ def create_write_client() -> Any:
     return boto3.client("dynamodb", config=config)
 
 
+def one_attempt(write: Callable[[], object]) -> None:
+    """Tell a refused write from one whose outcome is not known."""
+    try:
+        write()
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise ConditionFailedError from None
+        # A client error was refused before it applied; after one of the service, nobody can tell.
+        if 400 <= error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) < 500:
+            raise RejectedError from error
+        raise StoreUnavailableError from error
+    except BotoCoreError as error:
+        raise StoreUnavailableError from error
+
+
 class ExceptionsTable:
     def __init__(self, client: Any, table: str) -> None:
         self._client = client
@@ -147,14 +162,4 @@ class ExceptionsWriter(ExceptionsTable):
         )
 
     def _put(self, record: ExceptionRecord, **condition: Any) -> None:
-        try:
-            self._writer.put_item(TableName=self._table, Item=item_of(record), **condition)
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                raise ConditionFailedError from None
-            # A client error was refused before it applied; after one of the service, nobody can tell.
-            if 400 <= error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) < 500:
-                raise RejectedError from error
-            raise StoreUnavailableError from error
-        except BotoCoreError as error:
-            raise StoreUnavailableError from error
+        one_attempt(lambda: self._writer.put_item(TableName=self._table, Item=item_of(record), **condition))

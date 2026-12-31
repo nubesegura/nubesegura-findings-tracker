@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +18,7 @@ class FilterMenu<T> extends StatelessWidget {
     required this.onChanged,
     this.showAll = false,
     this.fallback,
+    this.wrapItems = false,
   });
 
   final String name;
@@ -31,6 +34,9 @@ class FilterMenu<T> extends StatelessWidget {
 
   /// Words for a value that is not among the options.
   final String? fallback;
+
+  /// For long options: they take more than one line.
+  final bool wrapItems;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +56,21 @@ class FilterMenu<T> extends StatelessWidget {
           color: option == value ? null : Colors.transparent,
         ),
         onPressed: () => onChanged(option),
-        child: Text(text),
+        child: wrapItems
+            ? ConstrainedBox(
+                constraints: BoxConstraints(
+                  // Room for the check and the edges of the menu.
+                  maxWidth: math.min(
+                    MediaQuery.sizeOf(context).width - AppSpacing.lg * 5,
+                    AppSpacing.maxMessageWidth,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Text(text),
+                ),
+              )
+            : Text(text),
       ),
     );
 

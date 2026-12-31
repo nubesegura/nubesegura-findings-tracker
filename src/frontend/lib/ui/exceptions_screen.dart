@@ -144,7 +144,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       rows = MessageView(
         icon: Icons.verified_user_outlined,
         // "None" is only said of a complete list.
-        message: data.hooks == HooksSource.unavailable
+        message: data.hooks == HooksSource.unavailable || data.unread > 0
             ? l10n.noExceptionsInState
             : l10n.noExceptions,
       );
@@ -161,6 +161,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
           l10n.hooksUnavailable,
           action: TextButton(onPressed: _list.load, child: Text(l10n.tryAgain)),
         ),
+      if (data.unread > 0) WarningLine(l10n.entriesUnread(data.unread)),
       if (!compact) actions,
       Padding(
         padding: const EdgeInsets.fromLTRB(
@@ -215,8 +216,18 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
         ? state.data.entries
         : const <ExceptionEntry>[];
     final List<String> rules = <String>{
-      for (final ExceptionEntry entry in entries) ?entry.scope['rule'],
+      for (final ExceptionEntry entry in entries) ?entry.control,
     }.toList()..sort();
+    final List<String> accounts = <String>{
+      for (final ExceptionEntry entry in entries) ?entry.scope['account_id'],
+    }.toList()..sort();
+    // Neither is offered while there is nothing of the hooks.
+    final bool hooks =
+        query.type == ExceptionType.hook ||
+        (state is Loaded<ExceptionList> && state.data.hooks != HooksSource.off);
+    final bool notValid =
+        query.state == StateFilter.notValid ||
+        entries.any((ExceptionEntry e) => e.entryState == EntryState.notValid);
     final int? repository = query.repository;
     return <Widget>[
       FilterMenu<ExceptionType>(
@@ -225,7 +236,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
         value: query.type,
         options: <ExceptionType, String>{
           for (final ExceptionType t in ExceptionType.values)
-            t: typeLabel(l10n, t),
+            if (hooks || t != ExceptionType.hook) t: typeLabel(l10n, t),
         },
         onChanged: (ExceptionType? value) =>
             _query.value = query.copy(type: () => value),
@@ -252,6 +263,16 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
         onChanged: (String? value) =>
             _query.value = query.copy(control: () => value),
       ),
+      if (accounts.isNotEmpty || query.account != null)
+        FilterMenu<String>(
+          name: l10n.awsAccount,
+          all: l10n.filterAll,
+          value: query.account,
+          fallback: query.account,
+          options: <String, String>{for (final String a in accounts) a: a},
+          onChanged: (String? value) =>
+              _query.value = query.copy(account: () => value),
+        ),
       FilterMenu<StateFilter>(
         name: l10n.state,
         all: l10n.stateInForce,
@@ -260,6 +281,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
         options: <StateFilter, String>{
           StateFilter.expired: l10n.stateExpired,
           StateFilter.withdrawn: l10n.stateWithdrawn,
+          if (notValid) StateFilter.notValid: l10n.stateNotValid,
           StateFilter.all: l10n.filterAll,
         },
         onChanged: (StateFilter? value) =>
@@ -310,6 +332,8 @@ class _Row extends StatelessWidget {
                       line(
                         <String>[
                           typeLabel(l10n, entry.type),
+                          ?entry.scope['account_id'],
+                          ?entry.scope['region'],
                           if (entry.repositoryId != null)
                             repositoryLabel(
                               l10n,

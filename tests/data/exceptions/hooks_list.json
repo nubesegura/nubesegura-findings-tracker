@@ -1,0 +1,132 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "hooks": "ok",
+  "hooks_writable": true,
+  "exceptions": [
+    {
+      "id": "h8bdb9c6616503237065474cf6c5a6252",
+      "type": "hook",
+      "state": "in_force",
+      "version": "41a7098b11eb9ca78ca4cd1b908bdd12",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-S3-005#SampleBucketPolicy",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-S3-005",
+        "logical_id": "SampleBucketPolicy"
+      },
+      "last_day": "2030-02-15",
+      "days_left": 25,
+      "reason": "Loaded by the command.",
+      "created_at": "2030-01-02T08:00:00+00:00",
+      "created_by": "other.user",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false
+    },
+    {
+      "id": "hab4f29dcc40f7dab933af1ec698c4f93",
+      "type": "hook",
+      "state": "in_force",
+      "version": "1d3aacfabe7b05fc7e0ea4f8e0440ca0",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-west-2#sample#SC-AWS-EKS-002#SampleCluster",
+        "region": "us-west-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-EKS-002",
+        "logical_id": "SampleCluster"
+      },
+      "last_day": "2030-07-20",
+      "days_left": 180,
+      "reason": null,
+      "created_at": "2030-01-02T08:00:00+00:00",
+      "created_by": "other.user",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false
+    },
+    {
+      "id": "h196ec163983ea8b22d0036695b46e756",
+      "type": "hook",
+      "state": "not_valid",
+      "version": "41a7098b11eb9ca78ca4cd1b908bdd12",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "loose",
+        "region": null,
+        "stack_name": null,
+        "control": null,
+        "logical_id": null
+      },
+      "last_day": "2030-02-15",
+      "days_left": null,
+      "reason": "Loaded by the command.",
+      "created_at": "2030-01-02T08:00:00+00:00",
+      "created_by": "other.user",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false
+    },
+    {
+      "id": "h6168950e0e649d0981d90f5f3ae89b00",
+      "type": "hook",
+      "state": "not_valid",
+      "version": "fc97a1803ce9b1fb1dd32f5ab075518d",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-TAG-002#-",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-TAG-002",
+        "logical_id": null
+      },
+      "last_day": "2030-07-21",
+      "days_left": null,
+      "reason": "Loaded by the command.",
+      "created_at": "2030-01-02T08:00:00+00:00",
+      "created_by": "other.user",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false
+    },
+    {
+      "id": "he1c7340dc953f4edb6025803972e43c7",
+      "type": "hook",
+      "state": "expired",
+      "version": "9edeab6f8b9f39bedc33d8a609d422cb",
+      "repository_id": null,
+      "repository": null,
+      "scope": {
+        "account_id": "111111111111",
+        "exception_key": "us-east-2#sample#SC-AWS-TAG-001#-",
+        "region": "us-east-2",
+        "stack_name": "sample",
+        "control": "SC-AWS-TAG-001",
+        "logical_id": null
+      },
+      "last_day": "2030-01-10",
+      "days_left": null,
+      "reason": "Loaded by the command.",
+      "created_at": "2030-01-02T08:00:00+00:00",
+      "created_by": "other.user",
+      "updated_at": null,
+      "updated_by": null,
+      "findings_count": null,
+      "pipeline_uses_it": false
+    }
+  ]
+}

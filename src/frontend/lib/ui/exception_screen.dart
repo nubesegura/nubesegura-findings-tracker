@@ -41,6 +41,12 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
   /// The entry as it was when "Change" was pressed: its version is the one
   /// sent, so a change of another person in between is not overwritten.
   ExceptionEntry? _editing;
+
+  /// A hook exception was withdrawn here: its record is gone.
+  bool _removed = false;
+
+  /// Of a hook exception: `ok` when the portal can write it.
+  HooksSource? _hooks;
   bool _reviewing = false;
   bool _sending = false;
   String _lastDay = '';
@@ -89,13 +95,18 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
     if (await _canLeave() && mounted) _stopEditing();
   }
 
-  Future<ExceptionDetail> _fetch() {
+  Future<ExceptionDetail> _fetch() async {
     if (!exceptionIdPattern.hasMatch(widget.id)) {
       return Future<ExceptionDetail>.error(
         const ApiFailure(ApiFailureKind.notFound),
       );
     }
-    return widget.portal.api.exception(widget.id);
+    final ExceptionDetail detail = await widget.portal.api.exception(widget.id);
+    if (detail.entry.isHook &&
+        detail.entry.entryState != EntryState.withdrawn) {
+      _hooks = await widget.portal.api.hooksForWriting();
+    }
+    return detail;
   }
 
   @override
@@ -164,7 +175,17 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
       builder: (BuildContext context) => AlertDialog(
         scrollable: true,
         title: Text(mark ? l10n.undoTitle : l10n.withdrawTitle),
-        content: Text(l10n.withdrawMessage),
+        content: entry.isHook
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(l10n.hookWithdrawDeletes),
+                  const SizedBox(height: AppSpacing.sm),
+                  WarningLine(l10n.hookWithdrawWarning),
+                ],
+              )
+            : Text(l10n.withdrawMessage),
         actions: <Widget>[
           TextButton(
             autofocus: true,
@@ -185,7 +206,11 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
     if (confirmed != true || !mounted) return;
     await _write(
       () => widget.portal.api.end(entry),
-      done: mark ? l10n.undone : l10n.withdrawn,
+      done: mark
+          ? l10n.undone
+          : entry.isHook
+          ? l10n.hookWithdrawn
+          : l10n.withdrawn,
     );
   }
 
@@ -227,6 +252,7 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
           focusFirst(_focus, _problems);
           return;
         case WriteDone(:final ExceptionEntry entry):
+          _removed = entry.isHook && entry.entryState == EntryState.withdrawn;
           _messages = <String>[done, if (entry.emailNotSent) l10n.emailNotSent];
         case WriteChanged():
           _messages = <String>[l10n.changedByAnother];
@@ -253,6 +279,11 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
       rule: entry.scope['rule'] ?? '',
       branch: entry.scope['branch'] ?? '',
       resource: entry.scope['resource'] ?? '',
+      accountId: entry.scope['account_id'] ?? '',
+      region: entry.scope['region'] ?? '',
+      stackName: entry.scope['stack_name'] ?? '',
+      control: entry.scope['control'] ?? '',
+      logicalId: entry.scope['logical_id'] ?? '',
       back: exceptionPath(entry.id),
     );
     context.go(newExceptionPath);
@@ -297,7 +328,9 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
                       child: failure.kind == ApiFailureKind.notFound
                           ? MessageView(
                               icon: Icons.search_off,
-                              message: l10n.exceptionNotFound,
+                              message: _removed
+                                  ? l10n.wasRemoved
+                                  : l10n.exceptionNotFound,
                               primary: MessageAction(l10n.goToExceptions, list),
                             )
                           : FailureView(failure, onRetry: _detail.load),
@@ -357,7 +390,12 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
         Text(
           <String>[
             entry.title,
-            repositoryLabel(l10n, entry.repositoryId, entry.repository),
+            if (entry.isHook) ...<String>[
+              ?entry.scope['account_id'],
+              ?entry.scope['region'],
+              ?entry.subject,
+            ] else
+              repositoryLabel(l10n, entry.repositoryId, entry.repository),
           ].join(' · '),
           style: Theme.of(context).textTheme.titleMedium,
         ),
@@ -368,7 +406,7 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
           Text(l10n.before(before)),
           Text(l10n.after(longDate(_lastDay))),
           SectionTitle(l10n.reason),
-          Text(l10n.before(entry.reason ?? '')),
+          Text(l10n.before(entry.reason ?? l10n.noReason)),
           Text(l10n.after(trimmedReason(_reason))),
         ] else ...<Widget>[
           LastDayEntry(
@@ -399,6 +437,11 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
     final EntryState state = entry.stateAt(_now);
     final bool inForce =
         state == EntryState.inForce || state == EntryState.notValid;
+    // A withdrawn one has no action, so there is nothing to say about them.
+    final bool writable =
+        !entry.isHook ||
+        state == EntryState.withdrawn ||
+        _hooks == HooksSource.ok;
     String moment(String? who, DateTime? at) =>
         <String>[?who, if (at != null) formatMoment(at)].join(', ');
     final Map<String, String> names = <String, String>{
@@ -411,6 +454,12 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
       'commit': l10n.commitName,
       'line': l10n.line,
       'count': l10n.results,
+      'account_id': l10n.awsAccount,
+      'exception_key': l10n.recordKey,
+      'region': l10n.region,
+      'stack_name': l10n.stackName,
+      'control': l10n.control,
+      'logical_id': l10n.logicalId,
     };
 
     return Column(
@@ -437,6 +486,12 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
         ),
         if (inForce && !entry.pipelineUsesIt && entry.repositoryId != null)
           WarningLine(l10n.pipelineNotUsing),
+        if (entry.isHook && state == EntryState.notValid)
+          WarningLine(writable ? l10n.hookNotValid : l10n.hookIgnored),
+        if (!writable)
+          WarningLine(
+            _hooks == HooksSource.off ? l10n.hookByCommand : l10n.hooksNotNow,
+          ),
         const SizedBox(height: AppSpacing.md),
         if (entry.repositoryId != null)
           ValueLine(
@@ -444,7 +499,13 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
             repositoryLabel(l10n, entry.repositoryId, entry.repository),
           ),
         for (final MapEntry<String, String> value in entry.scope.entries)
-          ValueLine(names[value.key] ?? value.key, value.value),
+          // The key of a hook repeats its other values, when it has them.
+          if (value.key != 'exception_key' || entry.control == null)
+            ValueLine(names[value.key] ?? value.key, value.value),
+        if (entry.isHook &&
+            entry.control != null &&
+            entry.scope['logical_id'] == null)
+          ValueLine(l10n.resource, l10n.wholeStack),
         if (entry.type == ExceptionType.checkov &&
             entry.scope['resource'] == null)
           ValueLine(l10n.resource, l10n.allResources),
@@ -464,22 +525,27 @@ class _ExceptionScreenState extends State<ExceptionScreen> {
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.sm,
           children: <Widget>[
-            if (inForce && !entry.type.isMark) ...<Widget>[
+            if (writable && state == EntryState.inForce && !entry.type.isMark)
               FilledButton(
                 onPressed: _sending ? null : () => _change(entry),
                 child: Text(l10n.change),
               ),
+            // Also an expired hook one, whose record is still in its table.
+            if (writable &&
+                ((inForce && !entry.type.isMark) ||
+                    (entry.isHook && state == EntryState.expired)))
               OutlinedButton(
                 onPressed: _sending ? null : () => _end(entry),
                 child: Text(l10n.withdraw),
               ),
-            ],
             if (inForce && entry.type.isMark)
               OutlinedButton(
                 onPressed: _sending ? null : () => _end(entry),
                 child: Text(l10n.undo),
               ),
-            if (state == EntryState.expired && formTypes.contains(entry.type))
+            if (writable &&
+                state == EntryState.expired &&
+                formTypes.contains(entry.type))
               FilledButton(
                 onPressed: () => _registerAgain(entry),
                 child: Text(l10n.registerAgain),

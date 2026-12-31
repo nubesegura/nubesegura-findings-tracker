@@ -17,7 +17,9 @@ from findings_tracker.application.read_findings import (
     ShownFinding,
 )
 from findings_tracker.application.read_report import NotFoundError
+from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.domain.exception_record import ExceptionRecord, RecordState
+from findings_tracker.domain.hook_exceptions import ID_PREFIX, HookControl, HookRecord, KeyParts, hook_id
 from findings_tracker.domain.identity import CheckovIdentity
 from findings_tracker.domain.registry import Registry, Repository
 from findings_tracker.domain.report import Tool
@@ -55,14 +57,64 @@ class ShownException:
 
 
 @dataclass(frozen=True)
+class ShownHook:
+    """An exception of a hook: it has no repository and no finding."""
+
+    record: HookRecord
+    state: RecordState
+    days_left: int | None
+    # `None` for a key that the hooks never ask for.
+    key: KeyParts | None
+
+
+def shown_hook(
+    record: HookRecord, now: datetime, controls: Mapping[str, HookControl], state: RecordState | None = None
+) -> ShownHook:
+    """`state` is given for one that no longer exists."""
+    state = state or record.state(now.date(), controls)
+    key = None if "never_asked" in record.problems(now.date(), controls) else record.key_parts
+    last_day = record.last_day
+    days_left = (last_day - now.date()).days if state is RecordState.IN_FORCE and last_day else None
+    return ShownHook(record, state, days_left, key)
+
+
+def removed_hook(record_id: str, operations: Sequence[AuditedOperation]) -> HookRecord | None:
+    """The record that its table no longer has, as its audit last knew it, or `None` when the audit does not show
+    that it existed: a registration that was refused or not confirmed leaves only what it asked for."""
+    for operation in reversed(operations):
+        known = operation.after if operation.result == "done" and operation.after else operation.before
+        if not known:
+            continue
+        scope = known.get("scope") or {}
+        account_id, exception_key = scope.get("account_id"), scope.get("exception_key")
+        if not isinstance(account_id, str) or not isinstance(exception_key, str):
+            continue
+        if hook_id(account_id, exception_key) != record_id:
+            continue
+        names = {"reason": "reason", "created_at": "created_at", "created_by": "created_by", "last_day": "expires_on"}
+        attributes = {stored: known[name] for name, stored in names.items() if isinstance(known.get(name), str)}
+        return HookRecord(account_id, exception_key, attributes)
+    return None
+
+
+class Hooks(Protocol):
+    def all(self) -> Sequence[HookRecord]:
+        """Raise StoreUnavailableError when the table cannot be read."""
+
+
+@dataclass(frozen=True)
 class ExceptionList:
     at: datetime
-    exceptions: Sequence[ShownException]
+    exceptions: Sequence[ShownException | ShownHook]
+    # `off`, `ok`, or `unavailable`: then the list is incomplete.
+    hooks: str
+    # Whether the portal can write them; if not, only the command manages them.
+    hooks_writable: bool = False
 
 
 @dataclass(frozen=True)
 class ExceptionDetail:
-    shown: ShownException
+    shown: ShownException | ShownHook
     findings: Sequence[ShownFinding]
     audit: Sequence[AuditedOperation]
 
@@ -104,8 +156,11 @@ class ReadExceptions:
         audit: Audit,
         private_names: Mapping[int, str],
         clock: Callable[[], datetime],
+        hooks: Hooks | None = None,
+        hook_controls: Mapping[str, HookControl] | None = None,
+        hooks_writable: bool = False,
     ) -> None:
-        """`clock` gives the current time in UTC."""
+        """`clock` gives the current time in UTC; without `hooks`, their exceptions are off."""
         self._repositories = {each.repository_id: each for each in registry.repositories}
         self._exceptions = exceptions
         self._findings = findings
@@ -113,16 +168,28 @@ class ReadExceptions:
         self._audit = audit
         self._private_names = private_names
         self._clock = clock
+        self._hooks = hooks
+        self._hooks_writable = hooks_writable and hooks is not None
+        self._hook_controls = hook_controls or {}
 
     def list(self) -> ExceptionList:
         now = self._clock()
         records = self._exceptions.all()
         active = self._read_findings.active(records, now)
-        shown = [self._shown(record, active, now) for record in records]
-        return ExceptionList(now, sorted(shown, key=_place))
+        shown: list[ShownException | ShownHook] = [self._shown(record, active, now) for record in records]
+        hooks = "off"
+        if self._hooks:
+            try:
+                shown += [shown_hook(record, now, self._hook_controls) for record in self._hooks.all()]
+                hooks = "ok"
+            except StoreUnavailableError:
+                hooks = "unavailable"
+        return ExceptionList(now, sorted(shown, key=_place), hooks, self._hooks_writable)
 
     def detail(self, record_id: str) -> ExceptionDetail:
         now = self._clock()
+        if record_id.startswith(ID_PREFIX):
+            return self._hook_detail(record_id, now)
         records = self._exceptions.all()
         record = next((each for each in records if each.id == record_id), None)
         if record is None:
@@ -131,6 +198,18 @@ class ReadExceptions:
         shown = self._shown(record, active, now)
         covered = [each.shown for each in active if _covers(shown, each)]
         return ExceptionDetail(shown, covered[:PAGE_SIZE], self._audit.operations(record.id))
+
+    def _hook_detail(self, record_id: str, now: datetime) -> ExceptionDetail:
+        if not self._hooks:
+            raise NotFoundError
+        record = next((each for each in self._hooks.all() if each.id == record_id), None)
+        operations = self._audit.operations(record_id)
+        if record:
+            return ExceptionDetail(shown_hook(record, now, self._hook_controls), [], operations)
+        removed = removed_hook(record_id, operations)
+        if removed is None:
+            raise NotFoundError
+        return ExceptionDetail(shown_hook(removed, now, self._hook_controls, RecordState.WITHDRAWN), [], operations)
 
     def form(self) -> FormData:
         streams = {each.stream_key for each in self._repositories.values()}
@@ -175,10 +254,10 @@ def _covers(shown: ShownException, assessed: Assessed) -> bool:
     return shown.state is RecordState.IN_FORCE and shown.record.id in assessed.names
 
 
-def _place(shown: ShownException) -> tuple[bool, float, str]:
+def _place(shown: ShownException | ShownHook) -> tuple[bool, float, str]:
     """Those in force first, the one that ends soonest before the others and those without an end last; then the
     rest, the newest first."""
     record = shown.record
     if shown.state is RecordState.IN_FORCE:
         return False, record.last_day.toordinal() if record.last_day else float("inf"), record.id
-    return True, -record.created_at.timestamp(), record.id
+    return True, -record.created_at.timestamp() if record.created_at else 0.0, record.id

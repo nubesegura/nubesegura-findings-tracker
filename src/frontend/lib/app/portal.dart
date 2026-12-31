@@ -14,6 +14,11 @@ class ExceptionDraft {
     this.rule = '',
     this.branch = '',
     this.resource = '',
+    this.accountId = '',
+    this.region = '',
+    this.stackName = '',
+    this.control = '',
+    this.logicalId = '',
     this.back,
   });
 
@@ -24,6 +29,13 @@ class ExceptionDraft {
   final String rule;
   final String branch;
   final String resource;
+
+  /// Those of a hook.
+  final String accountId;
+  final String region;
+  final String stackName;
+  final String control;
+  final String logicalId;
 
   /// The screen the form was opened from.
   final String? back;

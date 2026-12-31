@@ -1569,6 +1569,348 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} revoked'**
   String revokedCount(int count);
+
+  /// No description provided for @typeHook.
+  ///
+  /// In en, this message translates to:
+  /// **'Hook'**
+  String get typeHook;
+
+  /// No description provided for @awsAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'AWS account'**
+  String get awsAccount;
+
+  /// No description provided for @accountHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'12 digits'**
+  String get accountHelp;
+
+  /// No description provided for @addAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get addAccount;
+
+  /// No description provided for @removeAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove account {id}'**
+  String removeAccount(String id);
+
+  /// No description provided for @region.
+  ///
+  /// In en, this message translates to:
+  /// **'Region'**
+  String get region;
+
+  /// No description provided for @regions.
+  ///
+  /// In en, this message translates to:
+  /// **'Regions'**
+  String get regions;
+
+  /// No description provided for @combinations.
+  ///
+  /// In en, this message translates to:
+  /// **'{accounts, plural, =1{1 account} other{{accounts} accounts}} x {regions, plural, =1{1 Region} other{{regions} Regions}} = {total, plural, =1{1 exception} other{{total} exceptions}} (max {max})'**
+  String combinations(int accounts, int regions, int total, int max);
+
+  /// No description provided for @stackName.
+  ///
+  /// In en, this message translates to:
+  /// **'Stack name'**
+  String get stackName;
+
+  /// No description provided for @stackHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'For a nested stack, leave out the random ending.'**
+  String get stackHelp;
+
+  /// No description provided for @logicalId.
+  ///
+  /// In en, this message translates to:
+  /// **'Logical ID'**
+  String get logicalId;
+
+  /// No description provided for @logicalIdHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'The name of the resource in the template. No wildcards.'**
+  String get logicalIdHelp;
+
+  /// No description provided for @wholeStack.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole stack'**
+  String get wholeStack;
+
+  /// No description provided for @stackEndingRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'The random ending was removed: {name}'**
+  String stackEndingRemoved(String name);
+
+  /// No description provided for @looksNested.
+  ///
+  /// In en, this message translates to:
+  /// **'This name ends like the name of a nested stack. The hooks look for a nested stack without that ending, so this exception may have no effect. If it is a nested stack, write its name without the ending.'**
+  String get looksNested;
+
+  /// No description provided for @savedLooksNested.
+  ///
+  /// In en, this message translates to:
+  /// **'It was saved, but the name ends like the name of a nested stack. It may have no effect. Check the name of the stack.'**
+  String get savedLooksNested;
+
+  /// No description provided for @hookByCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions of hooks are managed with the command for now.'**
+  String get hookByCommand;
+
+  /// No description provided for @hookIgnored.
+  ///
+  /// In en, this message translates to:
+  /// **'The hooks do not use it.'**
+  String get hookIgnored;
+
+  /// No description provided for @lineIgnoredDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'A record that the hooks do not use has the same values. Withdraw it first.'**
+  String get lineIgnoredDuplicate;
+
+  /// No description provided for @lineNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed. It may have been saved. It is safe to try again.'**
+  String get lineNotConfirmed;
+
+  /// No description provided for @lineNotConfirmedReference.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed. It may have been saved. It is safe to try again. Reference: {reference}'**
+  String lineNotConfirmedReference(String reference);
+
+  /// No description provided for @sendingStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'The sending stopped after an error.'**
+  String get sendingStopped;
+
+  /// No description provided for @chooseControlFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a control first.'**
+  String get chooseControlFirst;
+
+  /// No description provided for @leaveUnsentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave without them?'**
+  String get leaveUnsentTitle;
+
+  /// No description provided for @leaveUnsentMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 request is not registered or not confirmed.} other{{count} requests are not registered or not confirmed.}}'**
+  String leaveUnsentMessage(int count);
+
+  /// No description provided for @leave.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave'**
+  String get leave;
+
+  /// No description provided for @stay.
+  ///
+  /// In en, this message translates to:
+  /// **'Stay'**
+  String get stay;
+
+  /// No description provided for @hookWithdrawDeletes.
+  ///
+  /// In en, this message translates to:
+  /// **'The record is deleted. Its audit stays here.'**
+  String get hookWithdrawDeletes;
+
+  /// No description provided for @wasRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'It was removed.'**
+  String get wasRemoved;
+
+  /// No description provided for @hookApplies.
+  ///
+  /// In en, this message translates to:
+  /// **'It applies as soon as it is registered. No second person approves it.'**
+  String get hookApplies;
+
+  /// No description provided for @hooksToRegister.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 exception will be registered} other{{count} exceptions will be registered}}'**
+  String hooksToRegister(int count);
+
+  /// No description provided for @registerCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Register {count} exceptions'**
+  String registerCount(int count);
+
+  /// No description provided for @registeringCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Registering {number} of {total}...'**
+  String registeringCount(int number, int total);
+
+  /// No description provided for @registeredCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} registered'**
+  String registeredCount(int done, int total);
+
+  /// No description provided for @someNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Some are not confirmed. You can try again: the portal never registers the same one twice.'**
+  String get someNotConfirmed;
+
+  /// No description provided for @lineRegistered.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered'**
+  String get lineRegistered;
+
+  /// No description provided for @lineNotRegistered.
+  ///
+  /// In en, this message translates to:
+  /// **'Not registered'**
+  String get lineNotRegistered;
+
+  /// No description provided for @lineNotSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent'**
+  String get lineNotSent;
+
+  /// No description provided for @lineRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'The portal could not register it.'**
+  String get lineRefused;
+
+  /// No description provided for @lineRefusedReference.
+  ///
+  /// In en, this message translates to:
+  /// **'The portal could not register it. Reference: {reference}'**
+  String lineRefusedReference(String reference);
+
+  /// No description provided for @lineMayBeThis.
+  ///
+  /// In en, this message translates to:
+  /// **'An equal exception is in force until {date}. It may be the one you sent.'**
+  String lineMayBeThis(String date);
+
+  /// No description provided for @lineMayBeThisNoDate.
+  ///
+  /// In en, this message translates to:
+  /// **'An equal exception is in force. It may be the one you sent.'**
+  String get lineMayBeThisNoDate;
+
+  /// No description provided for @tryAgainCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again ({count})'**
+  String tryAgainCount(int count);
+
+  /// No description provided for @hooksNotNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions of hooks are not available now.'**
+  String get hooksNotNow;
+
+  /// No description provided for @entriesUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 exception cannot be shown. The list is incomplete.} other{{count} exceptions cannot be shown. The list is incomplete.}}'**
+  String entriesUnread(int count);
+
+  /// No description provided for @hookWithdrawWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'The next deployment of this stack can be blocked.'**
+  String get hookWithdrawWarning;
+
+  /// No description provided for @hookWithdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdrawn. The next deployment of this stack can be blocked.'**
+  String get hookWithdrawn;
+
+  /// No description provided for @hookNotValid.
+  ///
+  /// In en, this message translates to:
+  /// **'The hooks do not use it. You can only withdraw it.'**
+  String get hookNotValid;
+
+  /// No description provided for @noReason.
+  ///
+  /// In en, this message translates to:
+  /// **'No reason'**
+  String get noReason;
+
+  /// No description provided for @recordKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Record key'**
+  String get recordKey;
+
+  /// No description provided for @errorAccountRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Add at least one account.'**
+  String get errorAccountRequired;
+
+  /// No description provided for @errorAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Write the 12 digits of the account.'**
+  String get errorAccount;
+
+  /// No description provided for @errorAccountListed.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is already in the list.'**
+  String get errorAccountListed;
+
+  /// No description provided for @errorRegion.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose at least one Region.'**
+  String get errorRegion;
+
+  /// No description provided for @errorCombinations.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {max} exceptions at once. Remove an account or a Region.'**
+  String errorCombinations(int max);
+
+  /// No description provided for @errorStack.
+  ///
+  /// In en, this message translates to:
+  /// **'Use letters, numbers and hyphens, and start with a letter.'**
+  String get errorStack;
+
+  /// No description provided for @errorLogicalId.
+  ///
+  /// In en, this message translates to:
+  /// **'Use only letters and numbers.'**
+  String get errorLogicalId;
 }
 
 class _AppLocalizationsDelegate

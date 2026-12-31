@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
-from findings_tracker.application.read_exceptions import ShownException, known_rules, shown_exception
+from findings_tracker.application.read_exceptions import ShownException, ShownHook, known_rules, shown_exception
 from findings_tracker.application.read_findings import Findings, Listed, ReadFindings, ShownFinding
 from findings_tracker.application.read_report import NotFoundError
 from findings_tracker.application.receive import StoreUnavailableError
@@ -25,6 +25,7 @@ from findings_tracker.domain.coverage import (
     values_of,
 )
 from findings_tracker.domain.exception_record import Action, ExceptionRecord, RecordState, RecordType, Revision
+from findings_tracker.domain.hook_exceptions import HookRecord
 from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity
 from findings_tracker.domain.registration import InvalidRegistrationError, MarkRequest, Registration, creator_of
 from findings_tracker.domain.registry import Registry, Repository
@@ -54,15 +55,17 @@ class NotConfirmedError(Exception):
 
 
 class DuplicateError(Exception):
-    def __init__(self, record: ExceptionRecord) -> None:
+    def __init__(self, record: ExceptionRecord | HookRecord, state: RecordState | None = None) -> None:
+        """`state` is given for a hook, whose equal record may be one that the hooks do not use."""
         super().__init__("duplicate")
         self.record = record
+        self.state = state
 
 
 class ChangedError(Exception):
     """The version that was shown is old, or what it names is no longer in force."""
 
-    def __init__(self, present: ShownException) -> None:
+    def __init__(self, present: ShownException | ShownHook) -> None:
         super().__init__("changed")
         self.present = present
 
@@ -88,8 +91,15 @@ class Operation:
     action: Action
     at: datetime
     actor: Actor
-    before: ExceptionRecord | None
-    after: ExceptionRecord
+    before: ExceptionRecord | HookRecord | None
+    # `None` when the record was deleted.
+    after: ExceptionRecord | HookRecord | None
+
+    @property
+    def record(self) -> ExceptionRecord | HookRecord:
+        record = self.after or self.before
+        assert record  # noqa: S101 - an operation has one of the two
+        return record
 
 
 class Store(Protocol):
@@ -122,14 +132,73 @@ class Notice(Protocol):
 
 @dataclass(frozen=True)
 class Written:
-    shown: ShownException
+    shown: ShownException | ShownHook
     notice_sent: bool
+    # Something accepted that may not do what was meant: the code of it.
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
 class Reviewed:
     scope: Match
     findings: Sequence[ShownFinding]
+
+
+class WriteSteps:
+    """The order of every write (design 2.2): the intent in the audit, one attempt, its result and an email."""
+
+    def __init__(self, audit: AuditWriter, notice: Notice, report: Callable[[str], None]) -> None:
+        self._audit = audit
+        self._notice = notice
+        self._report = report
+
+    def run(
+        self,
+        operation: Operation,
+        write: Callable[[], None],
+        applied: Callable[[bool], bool],
+        remaining: Callable[[], float],
+    ) -> bool | None:
+        """Whether the email was sent, or `None` when the write was refused. `applied` reads whether what was sent is
+        there; it is told whether the database refused the write."""
+        if remaining() < INTENT_SECONDS:
+            raise UnavailableError
+        self._audit.intent(operation)
+        if remaining() < WRITE_SECONDS:
+            self._record(operation, REFUSED)
+            raise UnavailableError
+        result = self._attempt(write, applied)
+        self._record(operation, result)
+        if result == REFUSED:
+            return None
+        sent = self._notice.send(operation.actor.request)
+        if not sent:
+            self._report("email_not_sent")
+        if result == NOT_CONFIRMED:
+            self._report("not_confirmed")
+            raise NotConfirmedError
+        return sent
+
+    def _attempt(self, write: Callable[[], None], applied: Callable[[bool], bool]) -> str:
+        """After a timeout or a refusal, a consistent read says whether the write is there. A write without answer
+        that the read does not see may still be applied."""
+        try:
+            write()
+            return DONE
+        except (RejectedError, StoreUnavailableError) as error:
+            refused = isinstance(error, RejectedError)
+            unseen = REFUSED if refused else NOT_CONFIRMED
+            try:
+                return DONE if applied(refused) else unseen
+            except StoreUnavailableError:
+                return NOT_CONFIRMED
+
+    def _record(self, operation: Operation, result: str) -> None:
+        try:
+            self._audit.result(operation, result)
+        except StoreUnavailableError:
+            # The answer stays true; the alarm tells that the audit is not complete.
+            self._report("result_not_written")
 
 
 @dataclass(frozen=True)
@@ -163,11 +232,9 @@ class ManageExceptions:
         self._findings = findings
         self._read_findings = read_findings
         self._private_names = private_names
-        self._audit = audit
-        self._notice = notice
+        self._steps = WriteSteps(audit, notice, report)
         self._clock = clock
         self._new_id = new_id
-        self._report = report
 
     # ------------------------------------------------------------ Register
     def review(self, body: Mapping[str, object], actor: Actor) -> Reviewed:
@@ -394,7 +461,9 @@ class ManageExceptions:
         remaining: Callable[[], float],
     ) -> Written:
         operation = Operation(self._new_id(), action, present.now, actor, None, record)
-        sent = self._write(operation, lambda: self._store.create(record), remaining)
+        sent = self._steps.run(
+            operation, lambda: self._store.create(record), lambda _: self._store.find(record.key) == record, remaining
+        )
         if sent is None:
             # Refused: somebody registered the same while this one was being decided.
             other = self._equal(record.type, record.repository_id, record.scope, self._store.all(), present.now)
@@ -414,7 +483,12 @@ class ManageExceptions:
     ) -> Written:
         operation = Operation(self._new_id(), action, present.now, actor, before, after)
         today = present.now.date().isoformat()
-        sent = self._write(operation, lambda: self._store.replace(after, before.version, today), remaining)
+        sent = self._steps.run(
+            operation,
+            lambda: self._store.replace(after, before.version, today),
+            lambda _: self._store.find(after.key) == after,
+            remaining,
+        )
         records = [after if each.id == after.id else each for each in present.records]
         if sent is None:
             now = self._store.find(before.key)
@@ -422,46 +496,6 @@ class ManageExceptions:
                 raise UnavailableError
             raise ChangedError(self._show(now, [now if e.id == now.id else e for e in present.records], present))
         return Written(self._show(after, records, present), sent)
-
-    def _write(self, operation: Operation, write: Callable[[], None], remaining: Callable[[], float]) -> bool | None:
-        """Whether the email was sent, or `None` when the write was refused."""
-        if remaining() < INTENT_SECONDS:
-            raise UnavailableError
-        self._audit.intent(operation)
-        if remaining() < WRITE_SECONDS:
-            self._record(operation, REFUSED)
-            raise UnavailableError
-        result = self._attempt(operation.after, write)
-        self._record(operation, result)
-        if result == REFUSED:
-            return None
-        sent = self._notice.send(operation.actor.request)
-        if not sent:
-            self._report("email_not_sent")
-        if result == NOT_CONFIRMED:
-            self._report("not_confirmed")
-            raise NotConfirmedError
-        return sent
-
-    def _attempt(self, after: ExceptionRecord, write: Callable[[], None]) -> str:
-        """After a timeout or a refusal, a consistent read says whether the item is the one that was sent. A write
-        without answer that the read does not see may still be applied."""
-        try:
-            write()
-            return DONE
-        except (RejectedError, StoreUnavailableError) as error:
-            unseen = REFUSED if isinstance(error, RejectedError) else NOT_CONFIRMED
-            try:
-                return DONE if self._store.find(after.key) == after else unseen
-            except StoreUnavailableError:
-                return NOT_CONFIRMED
-
-    def _record(self, operation: Operation, result: str) -> None:
-        try:
-            self._audit.result(operation, result)
-        except StoreUnavailableError:
-            # The answer stays true; the alarm tells that the audit is not complete.
-            self._report("result_not_written")
 
     def _show(self, record: ExceptionRecord, records: Sequence[ExceptionRecord], present: _Present) -> ShownException:
         assessed = self._read_findings.active(records, present.now, present.listed)

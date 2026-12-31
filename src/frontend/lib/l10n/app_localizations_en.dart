@@ -879,4 +879,253 @@ class AppLocalizationsEn extends AppLocalizations {
   String revokedCount(int count) {
     return '$count revoked';
   }
+
+  @override
+  String get typeHook => 'Hook';
+
+  @override
+  String get awsAccount => 'AWS account';
+
+  @override
+  String get accountHelp => '12 digits';
+
+  @override
+  String get addAccount => 'Add';
+
+  @override
+  String removeAccount(String id) {
+    return 'Remove account $id';
+  }
+
+  @override
+  String get region => 'Region';
+
+  @override
+  String get regions => 'Regions';
+
+  @override
+  String combinations(int accounts, int regions, int total, int max) {
+    String _temp0 = intl.Intl.pluralLogic(
+      accounts,
+      locale: localeName,
+      other: '$accounts accounts',
+      one: '1 account',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      regions,
+      locale: localeName,
+      other: '$regions Regions',
+      one: '1 Region',
+    );
+    String _temp2 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total exceptions',
+      one: '1 exception',
+    );
+    return '$_temp0 x $_temp1 = $_temp2 (max $max)';
+  }
+
+  @override
+  String get stackName => 'Stack name';
+
+  @override
+  String get stackHelp => 'For a nested stack, leave out the random ending.';
+
+  @override
+  String get logicalId => 'Logical ID';
+
+  @override
+  String get logicalIdHelp =>
+      'The name of the resource in the template. No wildcards.';
+
+  @override
+  String get wholeStack => 'Whole stack';
+
+  @override
+  String stackEndingRemoved(String name) {
+    return 'The random ending was removed: $name';
+  }
+
+  @override
+  String get looksNested =>
+      'This name ends like the name of a nested stack. The hooks look for a nested stack without that ending, so this exception may have no effect. If it is a nested stack, write its name without the ending.';
+
+  @override
+  String get savedLooksNested =>
+      'It was saved, but the name ends like the name of a nested stack. It may have no effect. Check the name of the stack.';
+
+  @override
+  String get hookByCommand =>
+      'Exceptions of hooks are managed with the command for now.';
+
+  @override
+  String get hookIgnored => 'The hooks do not use it.';
+
+  @override
+  String get lineIgnoredDuplicate =>
+      'A record that the hooks do not use has the same values. Withdraw it first.';
+
+  @override
+  String get lineNotConfirmed =>
+      'Not confirmed. It may have been saved. It is safe to try again.';
+
+  @override
+  String lineNotConfirmedReference(String reference) {
+    return 'Not confirmed. It may have been saved. It is safe to try again. Reference: $reference';
+  }
+
+  @override
+  String get sendingStopped => 'The sending stopped after an error.';
+
+  @override
+  String get chooseControlFirst => 'Choose a control first.';
+
+  @override
+  String get leaveUnsentTitle => 'Leave without them?';
+
+  @override
+  String leaveUnsentMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count requests are not registered or not confirmed.',
+      one: '1 request is not registered or not confirmed.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get leave => 'Leave';
+
+  @override
+  String get stay => 'Stay';
+
+  @override
+  String get hookWithdrawDeletes =>
+      'The record is deleted. Its audit stays here.';
+
+  @override
+  String get wasRemoved => 'It was removed.';
+
+  @override
+  String get hookApplies =>
+      'It applies as soon as it is registered. No second person approves it.';
+
+  @override
+  String hooksToRegister(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceptions will be registered',
+      one: '1 exception will be registered',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String registerCount(int count) {
+    return 'Register $count exceptions';
+  }
+
+  @override
+  String registeringCount(int number, int total) {
+    return 'Registering $number of $total...';
+  }
+
+  @override
+  String registeredCount(int done, int total) {
+    return '$done of $total registered';
+  }
+
+  @override
+  String get someNotConfirmed =>
+      'Some are not confirmed. You can try again: the portal never registers the same one twice.';
+
+  @override
+  String get lineRegistered => 'Registered';
+
+  @override
+  String get lineNotRegistered => 'Not registered';
+
+  @override
+  String get lineNotSent => 'Not sent';
+
+  @override
+  String get lineRefused => 'The portal could not register it.';
+
+  @override
+  String lineRefusedReference(String reference) {
+    return 'The portal could not register it. Reference: $reference';
+  }
+
+  @override
+  String lineMayBeThis(String date) {
+    return 'An equal exception is in force until $date. It may be the one you sent.';
+  }
+
+  @override
+  String get lineMayBeThisNoDate =>
+      'An equal exception is in force. It may be the one you sent.';
+
+  @override
+  String tryAgainCount(int count) {
+    return 'Try again ($count)';
+  }
+
+  @override
+  String get hooksNotNow => 'Exceptions of hooks are not available now.';
+
+  @override
+  String entriesUnread(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceptions cannot be shown. The list is incomplete.',
+      one: '1 exception cannot be shown. The list is incomplete.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get hookWithdrawWarning =>
+      'The next deployment of this stack can be blocked.';
+
+  @override
+  String get hookWithdrawn =>
+      'Withdrawn. The next deployment of this stack can be blocked.';
+
+  @override
+  String get hookNotValid =>
+      'The hooks do not use it. You can only withdraw it.';
+
+  @override
+  String get noReason => 'No reason';
+
+  @override
+  String get recordKey => 'Record key';
+
+  @override
+  String get errorAccountRequired => 'Add at least one account.';
+
+  @override
+  String get errorAccount => 'Write the 12 digits of the account.';
+
+  @override
+  String get errorAccountListed => 'This account is already in the list.';
+
+  @override
+  String get errorRegion => 'Choose at least one Region.';
+
+  @override
+  String errorCombinations(int max) {
+    return 'At most $max exceptions at once. Remove an account or a Region.';
+  }
+
+  @override
+  String get errorStack =>
+      'Use letters, numbers and hyphens, and start with a letter.';
+
+  @override
+  String get errorLogicalId => 'Use only letters and numbers.';
 }

@@ -15,7 +15,8 @@ void main() {
     expect(list.hooks, HooksSource.off);
     expect(
       list.entries.map((ExceptionEntry e) => e.type),
-      containsAll(ExceptionType.values),
+      // The hook ones have their own file.
+      containsAll(ExceptionType.values.where((t) => t != ExceptionType.hook)),
     );
     expect(list.entries[1].title, 'generic-api-key');
     expect(list.entries[1].scope['line'], '12');
