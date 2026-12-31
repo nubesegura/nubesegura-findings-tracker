@@ -336,11 +336,11 @@ def test_a_failed_change_or_a_lost_invocation_raises_the_alarm() -> None:
     assert "fndtrack-alerts-org" in json.dumps(alarm["AlarmActions"])
 
 
-def test_the_hooks_are_only_read_and_off_gives_nothing() -> None:
+def test_each_mode_of_the_hooks_gives_only_its_permissions() -> None:
     parameter = PORTAL["Parameters"]["HooksExceptions"]
     assert (parameter["Default"], parameter["AllowedValues"]) == ("off", ["off", "read", "write"])
     assert PORTAL["Parameters"]["HooksTableKeyArn"]["NoEcho"]
-    assert json.loads((ROOT / "parameters" / "org.json").read_text())["HooksExceptions"] == "read"
+    assert json.loads((ROOT / "parameters" / "org.json").read_text())["HooksExceptions"] == "write"
     given = {}
     for role in ("FindingsRole", "ExceptionsRole"):
         for statement in properties(role)["Policies"][0]["PolicyDocument"]["Statement"]:

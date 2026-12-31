@@ -18,7 +18,7 @@ The findings tracker receives the security scan reports of the repositories, kee
 - All writes are in one function. It checks the session, the live group and the origin of the request, writes an audit record, makes one conditional write, writes the result and sends an email that names nothing. If the audit cannot be written, nothing changes.
 - The audit is in the reports bucket under `audit/`: that function only creates objects there, nobody overwrites or deletes them, and the portal shows them in the page of the exception. The records of the table are never deleted; they end.
 - The reading functions read the exceptions and decide what covers each finding when they are asked, so an expiry needs no scan.
-- The list also shows the exceptions of the CloudFormation hooks, whose table is in another account. The portal only reads them; they are still managed with the command of the hooks repository (see the [runbook](runbook.md), "Exceptions of the hooks").
+- `SecOps` also registers, changes and withdraws here the exceptions of the CloudFormation hooks, whose table is in another account; a withdrawal deletes the record. Each write is conditional on the record that was shown, and follows the same audit and email. The command of the hooks repository stays for emergencies (see the [runbook](runbook.md), "Exceptions of the hooks").
 
 ## API of the pipelines
 
@@ -97,7 +97,7 @@ Template `templates/portal.yaml`, deployed. The rows of stage S3 are deployed (2
 | Portal authorizer | `AWS::ApiGatewayV2::Authorizer` | `apiga-useast2-fndtrack-portal-org` | JWT of the user pool, on every route | S2 |
 | Portal integrations, routes and permissions | `AWS::ApiGatewayV2::Integration`, `Route`, `AWS::Lambda::Permission` | - | Each route invokes its function; each permission admits only one route | S2, S3, EX |
 | Edge guard of the API | `AWS::CloudFront::Function` | `cff-useast2-fndtrack-api-guard-org` | On `/api/*`: `GET`, and `POST` on the listed paths with a declared body of 1 to 8192 bytes | EX |
-| Exceptions function, role and log group | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup` | `fnc-`, `iamr-useast2-fndtrack-exceptions-org` | Python 3.14, arm64, 512 MB, 15 s; the only writer: puts in the exceptions table, creates audit objects, publishes in the alerts topic; logs 90 days, retained | EX |
+| Exceptions function, role and log group | `AWS::Serverless::Function`, `AWS::IAM::Role`, `AWS::Logs::LogGroup` | `fnc-`, `iamr-useast2-fndtrack-exceptions-org` | Python 3.14, arm64, 512 MB, 15 s; the only writer of the portal: puts in the exceptions table; reads, puts and deletes one item of the table of the hooks, with its key only through DynamoDB; creates audit objects, publishes in the alerts topic; logs 90 days, retained | EX |
 | Resource policy of the exceptions function | `AWS::Lambda::ResourcePolicy` | - | Its `POST` routes invoke it; every other invocation is denied | EX |
 | Exceptions alarm and its metric filter | `AWS::Logs::MetricFilter`, `AWS::CloudWatch::Alarm` | `alrm-useast2-fndtrack-exceptions-org` | One custom metric: a change that failed or was not fully recorded | EX |
 | Portal stage | `AWS::ApiGatewayV2::Stage` | `$default` | 2 requests per second, burst 20; JSON access log | S2 |
@@ -132,6 +132,6 @@ Template `templates/edge.yaml`, deployed. It takes the ID of the distribution fr
 | Assignment of `SecOps` to that application, groups and Identity Store | The identity repository of the organization |
 | Rules, their severity and the scanner | The rules repository of the organization |
 | Sending jobs | Each repository, with the action of this one |
-| Table of the exceptions of the hooks, its key and the policies that let the portal read it | The hooks repository of the organization (another account) |
+| Table of the exceptions of the hooks, its key and the policies that let the portal read and write it | The hooks repository of the organization (another account) |
 | DNS records | The DNS repository of the organization |
 | Severity of the vulnerabilities | OSV, public service |
