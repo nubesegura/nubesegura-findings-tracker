@@ -435,12 +435,27 @@ reception alarms `ingest5xx` and `ingestcalls` can also fire without a fault.
 - Give each repository its own minute in its schedule.
 - If it keeps happening, ask AWS to raise the quota of functions that run at once in the account.
 
-### Exceptions of the hooks (not in use yet)
+### Exceptions of the hooks
 
-`HooksExceptions` in `parameters/org.json` stays `off`: no permission or setting of the hooks is deployed. The values
-`read` and `write` need the code of that stage, access granted by the hooks repository and the secret
-`HOOKS_TABLE_KEY_ARN` of the environment `infra` (one line, the ARN of the KMS key of the table of the hooks). While it
-is `off`, do not create the secret.
+The portal lists the exceptions of the hooks next to its own (`HooksExceptions` is `read` in `parameters/org.json`). It
+only reads them: add, change and remove them with the command of the hooks repository. Their table and its key are in
+another account, and the hooks repository grants the access.
+
+The secret `HOOKS_TABLE_KEY_ARN` of the environment `infra` holds the ARN of the key of that table, in one line. It is
+required unless the value is `off`.
+
+To turn it off, set `HooksExceptions` to `off` in a pull request, merge, `deploy` and `apply`. The permissions and
+settings of the hooks leave the stack; their records and the command are not touched.
+
+"Exceptions of hooks are not available now. The list is incomplete." means that the table could not be read. The rest of
+the list is complete, and the hooks do not depend on the portal. Look at:
+
+1. `hooks_unavailable` in the log group `/aws/lambda/fnc-useast2-fndtrack-findings-org`. It does not give the reason.
+2. The secret: it is the ARN of the key that the table uses today. After a change of it, `deploy` and `apply`.
+3. The hooks repository: the policies of the table and of the key still allow the role
+   `iamr-useast2-fndtrack-findings-org`. A refused use of the key also shows in CloudTrail.
+
+"1 exception cannot be shown" (or more) is different: those records could not be read. Look at them with the command.
 
 ## Cut the reception
 
