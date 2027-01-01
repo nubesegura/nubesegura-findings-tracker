@@ -2205,6 +2205,162 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Use only letters and numbers.'**
   String get errorLogicalId;
+
+  /// No description provided for @ecrNoImage.
+  ///
+  /// In en, this message translates to:
+  /// **'no image found'**
+  String get ecrNoImage;
+
+  /// No description provided for @ecrTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'the scan did not finish in time'**
+  String get ecrTimeout;
+
+  /// No description provided for @ecrScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'ECR could not scan this image'**
+  String get ecrScanFailed;
+
+  /// No description provided for @ecrImageNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'ECR does not support this image'**
+  String get ecrImageNotSupported;
+
+  /// No description provided for @ecrOldResult.
+  ///
+  /// In en, this message translates to:
+  /// **'the last result is more than 48 hours old'**
+  String get ecrOldResult;
+
+  /// No description provided for @ecrIncompleteResult.
+  ///
+  /// In en, this message translates to:
+  /// **'the result is not complete'**
+  String get ecrIncompleteResult;
+
+  /// No description provided for @ecrTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'there are too many findings or images'**
+  String get ecrTooLarge;
+
+  /// No description provided for @ecrRegistryUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'the registry could not be read'**
+  String get ecrRegistryUnreadable;
+
+  /// No description provided for @imageCoverage.
+  ///
+  /// In en, this message translates to:
+  /// **'This scan covers only operating system packages. It does not check the libraries of the application.'**
+  String get imageCoverage;
+
+  /// No description provided for @packageNotGiven.
+  ///
+  /// In en, this message translates to:
+  /// **'Package not given'**
+  String get packageNotGiven;
+
+  /// No description provided for @image.
+  ///
+  /// In en, this message translates to:
+  /// **'Image'**
+  String get image;
+
+  /// No description provided for @fixedVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Fixed version'**
+  String get fixedVersion;
+
+  /// No description provided for @architectures.
+  ///
+  /// In en, this message translates to:
+  /// **'Architectures'**
+  String get architectures;
+
+  /// No description provided for @notGivenByScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Not given by this scan'**
+  String get notGivenByScan;
+
+  /// No description provided for @imageCommit.
+  ///
+  /// In en, this message translates to:
+  /// **'Image commit'**
+  String get imageCommit;
+
+  /// No description provided for @digest.
+  ///
+  /// In en, this message translates to:
+  /// **'Digest'**
+  String get digest;
+
+  /// No description provided for @scannedByEcr.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanned by ECR'**
+  String get scannedByEcr;
+
+  /// No description provided for @viewCve.
+  ///
+  /// In en, this message translates to:
+  /// **'View CVE'**
+  String get viewCve;
+
+  /// No description provided for @viewCveNewTab.
+  ///
+  /// In en, this message translates to:
+  /// **'View CVE, opens in a new tab'**
+  String get viewCveNewTab;
+
+  /// No description provided for @noImageExceptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions are not available for images'**
+  String get noImageExceptions;
+
+  /// No description provided for @imageNotReportedExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'The scan of the current image does not have it. It may have been corrected, or its source may have withdrawn it.'**
+  String get imageNotReportedExplanation;
+
+  /// No description provided for @imageRetired.
+  ///
+  /// In en, this message translates to:
+  /// **'Image no longer published'**
+  String get imageRetired;
+
+  /// No description provided for @imageRetiredExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'The portal does not know if it is still running somewhere.'**
+  String get imageRetiredExplanation;
+
+  /// No description provided for @scanFailedReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan failed: {reason}'**
+  String scanFailedReason(String reason);
+
+  /// No description provided for @oldImageScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Last successful scan: {date}. It is more than 48 hours old.'**
+  String oldImageScan(String date);
+
+  /// No description provided for @runAtCommit.
+  ///
+  /// In en, this message translates to:
+  /// **'run at commit {sha}'**
+  String runAtCommit(String sha);
 }
 
 class _AppLocalizationsDelegate

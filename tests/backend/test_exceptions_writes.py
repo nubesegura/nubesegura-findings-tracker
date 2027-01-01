@@ -39,6 +39,7 @@ from findings_tracker.application.manage_exceptions import Actor, Operation
 from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.domain.coverage import SoftwareScope
 from findings_tracker.domain.exception_record import Action, RecordType, Revision
+from findings_tracker.domain.identity import EcrIdentity
 from findings_tracker.domain.report import Severity, Tool
 from services.exceptions.app import build
 
@@ -235,6 +236,27 @@ def test_a_pasted_finding_that_the_portal_does_not_have_can_be_marked(portal: Po
     assert (status, entry["scope"]["count"], entry["findings_count"]) == (201, 2, 0)
     extra = body | {"finding": body["finding"] | {"secret": "x"}}
     assert portal.post("marks", extra)[1] == {"code": "not_valid", "fields": {"finding": "format"}}
+
+
+def test_nothing_of_an_image_is_accepted_or_marked(portal: Portal) -> None:
+    ecr = Path(__file__).parents[1] / "data/ecr"
+    requests = json.loads((ecr / "requests.json").read_text(encoding="utf-8"))
+    errors = json.loads((ecr / "errors.json").read_text(encoding="utf-8"))
+    # The same package and vulnerability as the finding of pip-audit.
+    image = EcrIdentity("ecr-useast2-demo-shop-api-org", "samplelib", "SAMPLE-2030-0001")
+    seed(portal.cloud.client, WEB, Tool.ECR, found("e", image, Severity.HIGH, at("2030-01-15", 8)))
+    known = REQUESTS["mark_false_positive"] | {"finding_id": "e" * 32}
+
+    for route, body, refusal in (
+        ("marks", known, "mark_image_finding"),
+        ("marks", known | {"mark": "revoked"}, "mark_image_finding"),
+        ("marks", requests["mark_printed_image_finding"], "mark_printed_image_finding"),
+        ("exceptions", requests["register_type_ecr"], "register_type_ecr"),
+        ("exceptions/review", requests["register_type_ecr"], "register_type_ecr"),
+    ):
+        assert portal.post(route, body) == (errors[refusal]["status"], errors[refusal]["body"])
+    assert [each["tool"] for each in portal.post("exceptions/review", SOFTWARE)[1]["findings"]] == ["pip-audit"]
+    assert portal.records() == [] and portal.audited() == []
 
 
 def test_a_secret_cannot_be_accepted(portal: Portal) -> None:

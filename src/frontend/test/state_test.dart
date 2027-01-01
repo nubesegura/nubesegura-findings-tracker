@@ -33,6 +33,7 @@ void main() {
       Severity.high: 1,
       Severity.medium: 0,
       Severity.low: 0,
+      Severity.informational: 0,
       Severity.noSeverity: 1,
     });
     expect(web.tools.first.lastScanAt, DateTime.utc(2026, 12, 22, 10, 5));

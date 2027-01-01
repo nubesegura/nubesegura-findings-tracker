@@ -53,7 +53,16 @@ class GitleaksIdentity:
     origin_line: int
 
 
-type Identity = CheckovIdentity | PipAuditIdentity | GitleaksIdentity
+@dataclass(frozen=True)
+class EcrIdentity:
+    image: str
+    # The empty text when the registry names no package.
+    package: str
+    # Not called `identifiers`: nothing of an image is asked to the public database.
+    vulnerability: str
+
+
+type Identity = CheckovIdentity | PipAuditIdentity | GitleaksIdentity | EcrIdentity
 
 
 @dataclass(frozen=True)
@@ -116,6 +125,8 @@ def key_of(identity: Identity) -> FindingKey:
             parts = ["pip-audit", identity.file, identity.package, min(identity.identifiers)]
         case GitleaksIdentity():
             parts = ["gitleaks", identity.rule, identity.file, identity.first_commit, str(identity.number)]
+        case EcrIdentity():
+            parts = ["ecr", identity.image, identity.package, identity.vulnerability]
     return FindingKey(IDENTITY_VERSION, hashlib.sha256(json.dumps(parts).encode()).hexdigest())
 
 
@@ -130,7 +141,20 @@ def accumulate(stored: Identity, seen: Identity) -> Identity:
 
 def pair(observed: Sequence[Observation], stored: Sequence[Stored]) -> list[Match]:
     """Which finding of the report is which stored one. A stored finding in no match is absent from the report."""
-    return [*_pair_checkov(observed, stored), *_pair_pip_audit(observed, stored), *_pair_gitleaks(observed, stored)]
+    return [
+        *_pair_checkov(observed, stored),
+        *_pair_pip_audit(observed, stored),
+        *_pair_gitleaks(observed, stored),
+        *_pair_ecr(observed, stored),
+    ]
+
+
+def _pair_ecr(observed: Sequence[Observation], stored: Sequence[Stored]) -> Iterator[Match]:
+    known = {s.identity: index for index, s in enumerate(stored) if isinstance(s.identity, EcrIdentity)}
+    for observation in observed:
+        if isinstance(observation.identity, EcrIdentity):
+            index = known.get(observation.identity)
+            yield Match(observation, () if index is None else (index,))
 
 
 def _pair_checkov(observed: Sequence[Observation], stored: Sequence[Stored]) -> Iterator[Match]:

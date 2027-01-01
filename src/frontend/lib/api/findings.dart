@@ -106,6 +106,12 @@ final RegExp _organizationRule = RegExp(r'^SC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3}$');
 /// The page of a rule in the controls portal, without the rule.
 const String _controlPage = 'https://controls.nube-segura.com/#/controls/';
 
+/// The whole identifier of a CVE, and nothing that only looks like one.
+final RegExp _cve = RegExp(r'^CVE-[0-9]{4}-[0-9]{4,19}$');
+
+/// The page of a CVE in the public database, without the identifier.
+const String _cvePage = 'https://nvd.nist.gov/vuln/detail/';
+
 class Finding {
   const Finding({
     required this.id,
@@ -124,6 +130,7 @@ class Finding {
     required this.overdue,
     this.cover,
     this.results,
+    this.image,
   });
 
   factory Finding.fromJson(Object? json) {
@@ -135,7 +142,7 @@ class Finding {
       'rule': final String rule,
       'severity': final String? severity,
       'state': final String status,
-      'file': final String file,
+      'file': final String? file,
       'line': final int? line,
       'resource': final String? resource,
       'package': final String? package,
@@ -143,6 +150,10 @@ class Finding {
       'days_open': final int daysOpen,
       'overdue': final bool overdue,
     }) {
+      // Only a finding of an image has no file.
+      if (file == null && tool != Tool.ecr.wire) {
+        throw const FormatException('invalid finding');
+      }
       return Finding(
         id: id,
         repositoryId: repositoryId,
@@ -153,7 +164,7 @@ class Finding {
             ? Severity.noSeverity
             : one(Severity.values, severity, (v) => v.wire),
         status: one(FindingStatus.values, status, (v) => v.wire),
-        file: file,
+        file: file ?? '',
         line: line,
         resource: resource,
         package: package,
@@ -162,6 +173,7 @@ class Finding {
         overdue: overdue,
         cover: Cover.fromJson(json['cover']),
         results: _results(json['count']),
+        image: optionalText(json['image']),
       );
     }
     throw const FormatException('invalid finding');
@@ -176,6 +188,8 @@ class Finding {
   final String rule;
   final Severity severity;
   final FindingStatus status;
+
+  /// Empty for a finding of an image.
   final String file;
   final int? line;
   final String? resource;
@@ -187,6 +201,15 @@ class Finding {
 
   /// Equal results at its place; null when the server does not say it.
   final int? results;
+
+  /// The name of the image, only for a finding of one.
+  final String? image;
+
+  /// The page of the CVE of a finding of an image, or null. The checked
+  /// identifier is the only text of a report in the address.
+  Uri? get cvePage => tool == Tool.ecr && _cve.hasMatch(rule)
+      ? Uri.parse('$_cvePage$rule')
+      : null;
 
   /// The page of the control of a Checkov rule of the organization, or null.
   /// The checked identifier is the only text of a report in the address.
@@ -225,6 +248,7 @@ class HistoryEvent {
     required this.at,
     required this.commit,
     this.until,
+    this.cause,
   });
 
   factory HistoryEvent.fromJson(Object? json) {
@@ -238,6 +262,7 @@ class HistoryEvent {
         at: utcDate(at),
         commit: optionalText(json['commit']),
         until: optionalDay(json['until']),
+        cause: optionalText(json['cause']),
       );
     }
     throw const FormatException('invalid event');
@@ -251,6 +276,12 @@ class HistoryEvent {
 
   /// The last day of the exception it speaks of.
   final String? until;
+
+  /// Why it was closed, when the server says more than the type.
+  final String? cause;
+
+  /// Closed because its repository no longer publishes the image.
+  bool get imageRetired => cause == 'image_retired';
 }
 
 class FindingDetail {
@@ -258,6 +289,9 @@ class FindingDetail {
     required this.finding,
     required this.lastSeen,
     required this.history,
+    this.imageCommit,
+    this.imageDigest,
+    this.imageScannedAt,
   });
 
   factory FindingDetail.fromJson(Object? json) {
@@ -269,6 +303,12 @@ class FindingDetail {
         finding: Finding.fromJson(json),
         lastSeen: utcDate(lastSeen),
         history: history.map(HistoryEvent.fromJson).toList(),
+        imageCommit: optionalText(json['image_commit']),
+        imageDigest: optionalText(json['image_digest']),
+        imageScannedAt: switch (optionalText(json['image_scanned_at'])) {
+          null => null,
+          final String at => utcDate(at),
+        },
       );
     }
     throw const FormatException('invalid finding detail');
@@ -279,4 +319,9 @@ class FindingDetail {
 
   /// Oldest first, as the server sends it.
   final List<HistoryEvent> history;
+
+  /// The last image that had the finding; null for the other tools.
+  final String? imageCommit;
+  final String? imageDigest;
+  final DateTime? imageScannedAt;
 }

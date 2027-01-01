@@ -32,7 +32,7 @@ from findings_tracker.application.process import Process, Stream
 from findings_tracker.application.severity import Severities
 from findings_tracker.domain import identity
 from findings_tracker.domain.history import Scan
-from findings_tracker.domain.identity import CheckovIdentity
+from findings_tracker.domain.identity import CheckovIdentity, EcrIdentity
 from findings_tracker.domain.registry import load_registry
 from findings_tracker.domain.report import Report, Tool
 
@@ -55,6 +55,8 @@ def read_lower(report: Report, allow_empty: frozenset[Tool]) -> Scan:
             identity=replace(old, resource=old.resource.lower())
             if isinstance(old := each.identity, CheckovIdentity)
             # The other tools: the file in capitals, enough for a different key.
+            else old
+            if isinstance(old, EcrIdentity)
             else replace(old, file=old.file.upper()),
         )
         for each in scan.observations

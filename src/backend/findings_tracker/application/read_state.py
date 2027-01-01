@@ -52,7 +52,9 @@ def status_of(
     repository: Repository, records: Mapping[Stream, StreamRecord], now: datetime, *, covered: bool = False
 ) -> RepositoryStatus:
     histories = {
-        stream.tool: ToolHistory(record.last_scan, record.state.last_success_at, record.open_by_severity)
+        stream.tool: ToolHistory(
+            record.last_scan, record.state.last_success_at, record.open_by_severity, record.state.images
+        )
         for stream, record in records.items()
         if stream.repository_key == repository.stream_key
     }

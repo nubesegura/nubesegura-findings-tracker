@@ -370,6 +370,7 @@ class Process:
             Outcome.FAILED,
             FailureReason.TOO_LARGE,
         )
-        state = StreamState(pending.order, snapshot.record.state.last_success_at)
+        # The last successful scan and its images stay.
+        state = replace(snapshot.record.state, last_order=pending.order)
         totals = Counter(item.finding.severity for item in snapshot.findings if item.finding.is_open)
         return Update(pending, (), scan, state, totals, snapshot.record.rules_run)

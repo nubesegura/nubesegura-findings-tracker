@@ -516,7 +516,8 @@ class PastedFinding {
     if (value case {'version': 1, 'tool': final String tool}
         when value is Map<String, Object?>) {
       final Tool? known = Tool.values.where((t) => t.wire == tool).firstOrNull;
-      if (known == null) return null;
+      // A finding of an image is never marked.
+      if (known == null || known == Tool.ecr) return null;
       final Object? count = value['count'];
       return PastedFinding(
         json: value,

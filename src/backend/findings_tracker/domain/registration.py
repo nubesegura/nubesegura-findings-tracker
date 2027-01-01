@@ -314,7 +314,8 @@ def _texts(value: object) -> list[str]:
 def _scanned(value: object) -> ScannedFinding | None:
     """`None` when it is not a finding as a scan prints it."""
     tool = value.get("tool") if isinstance(value, dict) else None
-    if not isinstance(value, dict) or tool not in tuple(Tool):
+    # The images have no mark, so no form of a printed finding.
+    if not isinstance(value, dict) or tool not in tuple(_PRINTED):
         return None
     try:
         _PRINTED[Tool(tool)].check(value, "$")

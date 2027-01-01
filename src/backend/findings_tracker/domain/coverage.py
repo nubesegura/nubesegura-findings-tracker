@@ -7,7 +7,13 @@ from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity
+from findings_tracker.domain.identity import (
+    CheckovIdentity,
+    EcrIdentity,
+    GitleaksIdentity,
+    Identity,
+    PipAuditIdentity,
+)
 
 ANY_BRANCH = "*"
 
@@ -146,6 +152,9 @@ def _place(identity: Identity) -> tuple[object, ...]:
             return identity.rule, identity.file, identity.first_commit, identity.origin_line
         case PipAuditIdentity():
             return identity.file, identity.package
+        case EcrIdentity():
+            # Each image finding is its own place: nothing counts several together.
+            return "ecr", identity.image, identity.package, identity.vulnerability
 
 
 def results_at(identity: Identity, identities: Sequence[Identity]) -> list[int]:

@@ -579,6 +579,164 @@
       "required": [
         "schema_version",
         "tool",
+        "tool_version",
+        "result",
+        "images",
+        "findings"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "tool": {
+          "const": "ecr"
+        },
+        "tool_version": {
+          "const": "basic-1"
+        },
+        "result": {
+          "const": "ok"
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "commit",
+              "digest",
+              "scanned_at",
+              "total"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "not": {
+                  "pattern": "^(?!ecr-useast2-[a-z0-9]+(-[a-z0-9]+)+-org(?![\\s\\S]))|[0-9]{12}|[\\x00-\\x1f\\x7f\\ud800-\\udfff]"
+                }
+              },
+              "commit": {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40,
+                "not": {
+                  "pattern": "[^0-9a-f]"
+                }
+              },
+              "digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "not": {
+                  "pattern": "^(?!sha256:[0-9a-f]{64})|[\\x00-\\x1f\\x7f\\ud800-\\udfff]"
+                }
+              },
+              "scanned_at": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,6})?(Z|\\+00:00)(?![\\s\\S])"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "image",
+              "package",
+              "id",
+              "severity",
+              "versions",
+              "rows"
+            ],
+            "properties": {
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "not": {
+                  "pattern": "^(?!ecr-useast2-[a-z0-9]+(-[a-z0-9]+)+-org(?![\\s\\S]))|[0-9]{12}|[\\x00-\\x1f\\x7f\\ud800-\\udfff]"
+                }
+              },
+              "package": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "not": {
+                      "pattern": "[^!-~]"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "not": {
+                  "pattern": "[^!-~]"
+                }
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "critical",
+                      "high",
+                      "medium",
+                      "low",
+                      "informational"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "versions": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "not": {
+                    "pattern": "[^!-~]"
+                  }
+                }
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000000
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "tool",
         "result",
         "reason"
       ],
@@ -590,7 +748,8 @@
           "enum": [
             "checkov",
             "pip-audit",
-            "gitleaks"
+            "gitleaks",
+            "ecr"
           ]
         },
         "tool_version": {
@@ -611,6 +770,12 @@
             "setup_failed",
             "file_not_audited",
             "value_unreadable",
+            "no_image",
+            "scan_failed",
+            "image_not_supported",
+            "incomplete_result",
+            "registry_unreadable",
+            "old_result",
             "empty_scope",
             "too_large",
             "bad_gzip",

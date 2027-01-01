@@ -1,0 +1,47 @@
+{
+  "finding_id": "00000000000000000000000000000021",
+  "repository_id": 900001,
+  "repository": "demo-shop",
+  "tool": "pip-audit",
+  "rule": "CVE-2099-0001",
+  "rule_name": null,
+  "severity": "high",
+  "state": "open",
+  "file": "requirements.txt",
+  "line": null,
+  "resource": null,
+  "package": "samplelib",
+  "versions": [
+    "1.2.3"
+  ],
+  "fix_versions": [],
+  "check_status": null,
+  "days_open": 6,
+  "overdue": false,
+  "opened_at": "2030-01-15T06:00:00+00:00",
+  "open_since": "2030-01-15T06:00:00+00:00",
+  "solved_at": null,
+  "cover": null,
+  "days_left": 24,
+  "image": null,
+  "identifiers": [
+    "CVE-2099-0001"
+  ],
+  "opened_commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "solved_commit": null,
+  "last_seen": "2030-01-21T06:00:00+00:00",
+  "image_commit": null,
+  "image_digest": null,
+  "image_scanned_at": null,
+  "history": [
+    {
+      "type": "opened",
+      "at": "2030-01-15T06:00:00+00:00",
+      "commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "tool_version": "1.0",
+      "until": null,
+      "cause": null
+    }
+  ],
+  "count": 1
+}

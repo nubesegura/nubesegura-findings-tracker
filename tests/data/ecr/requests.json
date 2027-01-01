@@ -1,0 +1,27 @@
+{
+  "mark_image_finding": {
+    "mark": "false_positive",
+    "finding_id": "00000000000000000000000000000001",
+    "reason": "Invented reason of an example."
+  },
+  "mark_printed_image_finding": {
+    "mark": "false_positive",
+    "reason": "Invented reason of an example.",
+    "finding": {
+      "version": 1,
+      "repository_id": 900001,
+      "tool": "ecr",
+      "image": "ecr-useast2-demo-shop-api-org",
+      "package": "samplelib",
+      "vulnerability": "CVE-2099-0001"
+    }
+  },
+  "register_type_ecr": {
+    "type": "ecr",
+    "repository_id": 900001,
+    "package": "samplelib",
+    "vulnerability": "CVE-2099-0001",
+    "last_day": "2030-02-15",
+    "reason": "Invented reason of an example."
+  }
+}

@@ -30,7 +30,8 @@
         "type": "software",
         "until": "2030-02-15"
       },
-      "days_left": 25
+      "days_left": 25,
+      "image": null
     }
   ],
   "next": null

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal, cast
 
 from findings_tracker.domain.report import CheckovNotEvaluated, FailureReason, RuleSeverity, Severity, Tool
 from findings_tracker.domain.severity import highest
@@ -61,7 +61,9 @@ def _severities(root: Path, selected: list[str]) -> list[RuleSeverity]:
         words = re.findall(r"\((CRITICAL|HIGH|MEDIUM|LOW)\)", found[1] if found else "")
         severity = highest(Severity(word.lower()) for word in words)
         if severity and rule.startswith("SC-"):
-            rows.append({"check_id": rule, "severity": severity.value})
+            # The row of the documents has only these four words.
+            value = cast("Literal['critical', 'high', 'medium', 'low']", severity.value)
+            rows.append({"check_id": rule, "severity": value})
     return rows
 
 

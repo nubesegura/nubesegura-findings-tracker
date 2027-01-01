@@ -11,6 +11,7 @@ from types import MappingProxyType
 from findings_tracker.domain.evidence import Evidence
 from findings_tracker.domain.identity import (
     Attributes,
+    EcrIdentity,
     FindingKey,
     Identity,
     Match,
@@ -41,11 +42,28 @@ class EventType(StrEnum):
     NOT_EVALUATED = "not_evaluated"
 
 
+class Cause(StrEnum):
+    """Why a finding was solved, when it is not that a scan no longer reports it."""
+
+    IMAGE_RETIRED = "image_retired"
+
+
 class Outcome(StrEnum):
     PROCESSED = "processed"
     FAILED = "failed"
     LATE = "late"
     REPEATED = "repeated"
+
+
+@dataclass(frozen=True)
+class Image:
+    """One image as a successful scan saw it."""
+
+    name: str
+    commit: str
+    digest: str
+    # When the registry scanned it.
+    scanned_at: datetime
 
 
 @dataclass(frozen=True)
@@ -67,6 +85,8 @@ class Finding:
     solved_commit: str | None = None
     # Stored only for a solved or not evaluated finding; otherwise it is the last successful scan of the stream.
     last_seen: datetime | None = None
+    # Of a solved finding of an image: the last image that had it. An open one shows that of its stream.
+    solved_image: Image | None = None
 
     @property
     def is_open(self) -> bool:
@@ -81,6 +101,7 @@ class Event:
     at: datetime
     commit: str
     tool_version: str | None
+    cause: Cause | None = None
 
 
 @dataclass(frozen=True)
@@ -101,12 +122,16 @@ class Scan:
     failure: FailureReason | None = None
     observations: tuple[Observation, ...] = ()
     evidence: Evidence | None = None
+    # The images that the report lists.
+    images: tuple[Image, ...] = ()
 
 
 @dataclass(frozen=True)
 class StreamState:
     last_order: ScanOrder | None = None
     last_success_at: datetime | None = None
+    # The images of the last successful scan; a failed one keeps them.
+    images: tuple[Image, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,7 +193,7 @@ def plan_scan(
 
     if scan.failure is not None or scan.evidence is None:
         return failed(scan.failure or FailureReason.TOOL_ERROR)
-    step = _Step(order, at, commit, scan.tool_version, stream, vulnerability_severities)
+    step = _Step(order, at, commit, scan.tool_version, stream, vulnerability_severities, scan.images)
     try:
         changes, count = _changes(step, scan.observations, scan.evidence, findings, new_id)
     except ReportError as error:
@@ -176,7 +201,7 @@ def plan_scan(
         return failed(error.reason)
     after = {finding.key: finding for finding in findings} | {change.finding.key: change.finding for change in changes}
     record = ScanRecord(order, at, commit, scan.tool_version, Outcome.PROCESSED, None, count)
-    return Plan(Outcome.PROCESSED, record, StreamState(order, at), tuple(changes), _totals(after.values()))
+    return Plan(Outcome.PROCESSED, record, StreamState(order, at, scan.images), tuple(changes), _totals(after.values()))
 
 
 @dataclass(frozen=True)
@@ -189,9 +214,22 @@ class _Step:
     tool_version: str | None
     stream: StreamState
     answers: Mapping[str, Severity]
+    # The images of this scan.
+    images: tuple[Image, ...]
 
-    def event(self, finding_id: str, type_: EventType) -> Event:
-        return Event(finding_id, type_, self.order, self.at, self.commit, self.tool_version)
+    def event(self, finding_id: str, type_: EventType, cause: Cause | None = None) -> Event:
+        return Event(finding_id, type_, self.order, self.at, self.commit, self.tool_version, cause)
+
+    def last_image(self, identity: Identity) -> Image | None:
+        """The image of this finding as the scan before this one saw it."""
+        if not isinstance(identity, EcrIdentity):
+            return None
+        return next((image for image in self.stream.images if image.name == identity.image), None)
+
+    def cause(self, identity: Identity) -> Cause | None:
+        if isinstance(identity, EcrIdentity) and all(image.name != identity.image for image in self.images):
+            return Cause.IMAGE_RETIRED
+        return None
 
     def severity(self, identity: Identity, otherwise: Severity | None) -> Severity | None:
         if isinstance(identity, PipAuditIdentity):
@@ -268,7 +306,14 @@ def _seen(step: _Step, match: Match, stored: list[Finding]) -> list[Change]:
         )
         event = None
         if not previous.is_open:
-            finding = replace(finding, status=Status.REOPENED, open_since=step.at, solved_at=None, solved_commit=None)
+            finding = replace(
+                finding,
+                status=Status.REOPENED,
+                open_since=step.at,
+                solved_at=None,
+                solved_commit=None,
+                solved_image=None,
+            )
             event = step.event(finding.finding_id, EventType.REOPENED)
         if finding != previous:
             changes.append(Change(finding, previous, event))
@@ -286,8 +331,10 @@ def _absent(step: _Step, previous: Finding, evaluated: bool) -> Change | None:
             solved_at=step.at,
             solved_commit=step.commit,
             last_seen=step.last_seen(previous),
+            solved_image=step.last_image(previous.identity),
         )
-        return Change(finding, previous, step.event(finding.finding_id, EventType.SOLVED))
+        solved = step.event(finding.finding_id, EventType.SOLVED, step.cause(previous.identity))
+        return Change(finding, previous, solved)
     finding = replace(previous, severity=severity, last_seen=step.last_seen(previous))
     if previous.last_seen is None:
         return Change(finding, previous, step.event(finding.finding_id, EventType.NOT_EVALUATED))

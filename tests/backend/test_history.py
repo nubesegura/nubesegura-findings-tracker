@@ -11,6 +11,7 @@ from findings_tracker.adapters.tools import gitleaks as gitleaks_tool
 from findings_tracker.adapters.tools import read_scan
 from findings_tracker.domain import identity
 from findings_tracker.domain.history import EventType, Finding, Outcome, Plan, Status, StreamState, plan_scan
+from findings_tracker.domain.identity import GitleaksIdentity
 from findings_tracker.domain.report import FailureReason, ReportError, ScanOrder, Severity, Tool, parse_report
 
 SAMPLES = Path(__file__).parents[2] / "samples"
@@ -410,6 +411,7 @@ def test_a_renamed_file_keeps_one_finding_with_the_old_path() -> None:
     stream.scan(gitleaks(leak(1, A), leak(1, A, scan="files")))
     stream.scan(gitleaks(leak(1, A), leak(1, A, 5, scan="files", file="new.pem")))
     [finding] = stream.findings.values()
+    assert isinstance(finding.identity, GitleaksIdentity)
     assert (finding.identity.file, finding.status) == ("k.pem", Status.OPEN)
 
 

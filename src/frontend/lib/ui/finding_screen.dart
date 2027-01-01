@@ -88,6 +88,9 @@ class _FindingScreenState extends State<FindingScreen> {
       ];
     }
     if (!finding.status.isOpen) return const <Widget>[];
+    if (finding.tool == Tool.ecr) {
+      return <Widget>[Text(l10n.noImageExceptions)];
+    }
     Widget falsePositive() => Text(l10n.falsePositive);
     void asFalsePositive() => _mark(finding, ExceptionType.falsePositive);
     if (finding.tool == Tool.gitleaks) {
@@ -186,21 +189,47 @@ class _Detail extends StatelessWidget {
     final String? resource = finding.resource;
     final int? line = finding.line;
     final Uri? control = finding.controlPage;
+    final Uri? cve = finding.cvePage;
+    final bool images = finding.tool == Tool.ecr;
+    final String? image = finding.image;
+    final String? commit = detail.imageCommit;
+    final String? digest = detail.imageDigest;
+    final DateTime? scanned = detail.imageScannedAt;
+    // Only the last closing says why the finding is closed now.
+    final bool retired =
+        images &&
+        finding.status == FindingStatus.solved &&
+        (detail.history
+                .where((HistoryEvent e) => e.type == EventType.solved)
+                .lastOrNull
+                ?.imageRetired ??
+            false);
     // Texts of a report, complete and plain.
-    final List<(String, String)> fields = <(String, String)>[
-      (
+    final List<Widget> fields = <Widget>[
+      _Field(
         l10n.repository,
         finding.repository ?? l10n.privateRepository('${finding.repositoryId}'),
       ),
-      (l10n.tool, finding.tool.label),
-      (l10n.rule, finding.rule),
-      if (package != null) (l10n.package, package),
-      (
-        l10n.file,
-        line == null ? finding.file : l10n.fileLine(finding.file, line),
-      ),
-      if (resource != null) (l10n.resource, resource),
-      (l10n.lastSeen, formatDate(detail.lastSeen)),
+      _Field(l10n.tool, finding.tool.label),
+      if (images) ...<Widget>[
+        if (image != null) _Field(l10n.image, image),
+        _Field(l10n.package, package ?? l10n.packageNotGiven),
+        _Field(l10n.fixedVersion, l10n.notGivenByScan),
+        _Field(l10n.architectures, l10n.notGivenByScan),
+        if (commit != null)
+          _Field(l10n.imageCommit, shortCommit(commit), copy: commit),
+        if (digest != null) _Field(l10n.digest, _shortDigest(digest)),
+        if (scanned != null) _Field(l10n.scannedByEcr, formatMoment(scanned)),
+      ] else ...<Widget>[
+        _Field(l10n.rule, finding.rule),
+        if (package != null) _Field(l10n.package, package),
+        _Field(
+          l10n.file,
+          line == null ? finding.file : l10n.fileLine(finding.file, line),
+        ),
+        if (resource != null) _Field(l10n.resource, resource),
+        _Field(l10n.lastSeen, formatDate(detail.lastSeen)),
+      ],
     ];
 
     return Column(
@@ -212,7 +241,18 @@ class _Detail extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(severityLabel(l10n, finding.severity)),
-            StatusMark(finding.status, until: finding.cover?.until, utc: true),
+            if (retired)
+              Mark(
+                Icons.history,
+                l10n.imageRetired,
+                theme.colorScheme.onSurfaceVariant,
+              )
+            else
+              StatusMark(
+                finding.status,
+                until: finding.cover?.until,
+                utc: true,
+              ),
             Text(l10n.daysOpen(finding.daysOpen)),
             if (finding.overdue) const OverdueMark(),
           ],
@@ -228,8 +268,8 @@ class _Detail extends StatelessWidget {
               spacing: AppSpacing.md,
               runSpacing: AppSpacing.sm,
               children: <Widget>[
-                for (final (String name, String value) in fields)
-                  SizedBox(width: width, child: _Field(name, value)),
+                for (final Widget field in fields)
+                  SizedBox(width: width, child: field),
               ],
             );
           },
@@ -243,6 +283,14 @@ class _Detail extends StatelessWidget {
               l10n.viewControl,
               semanticsLabel: l10n.viewControlNewTab,
             ),
+          ),
+        ],
+        if (cve != null) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          FilledButton.icon(
+            onPressed: () => onOpen(cve),
+            icon: const Icon(Icons.open_in_new),
+            label: Text(l10n.viewCve, semanticsLabel: l10n.viewCveNewTab),
           ),
         ],
         if (actions.isNotEmpty) ...<Widget>[
@@ -260,17 +308,38 @@ class _Detail extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         // Newest first.
-        for (final HistoryEvent event in detail.history.reversed) _Event(event),
+        for (final HistoryEvent event in detail.history.reversed)
+          _Event(event, images: images),
       ],
     );
   }
 }
 
+/// The algorithm and the start of the digest of an image.
+String _shortDigest(String digest) =>
+    digest.length > 19 ? digest.substring(0, 19) : digest;
+
+Future<void> _copyCommit(BuildContext context, String commit) async {
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  final AppLocalizations l10n = AppLocalizations.of(context);
+  String outcome = l10n.commitCopied;
+  try {
+    await Clipboard.setData(ClipboardData(text: commit));
+  } on Exception {
+    // The browser may refuse the access to the clipboard.
+    outcome = l10n.commitNotCopied;
+  }
+  messenger.showSnackBar(SnackBar(content: Text(outcome)));
+}
+
 class _Field extends StatelessWidget {
-  const _Field(this.name, this.value);
+  const _Field(this.name, this.value, {this.copy});
 
   final String name;
   final String value;
+
+  /// What a button copies, the whole commit that `value` starts.
+  final String? copy;
 
   @override
   Widget build(BuildContext context) {
@@ -278,6 +347,7 @@ class _Field extends StatelessWidget {
       name,
       style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
+    final String? copy = this.copy;
     return MergeSemantics(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -287,7 +357,21 @@ class _Field extends StatelessWidget {
             width: MediaQuery.textScalerOf(context).scale(88),
             child: label,
           ),
-          Expanded(child: Text(value)),
+          Expanded(
+            child: copy == null
+                ? Text(value)
+                : Wrap(
+                    spacing: AppSpacing.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Text(value),
+                      TextButton(
+                        onPressed: () => _copyCommit(context, copy),
+                        child: Text(AppLocalizations.of(context).copy),
+                      ),
+                    ],
+                  ),
+          ),
         ],
       ),
     );
@@ -295,22 +379,12 @@ class _Field extends StatelessWidget {
 }
 
 class _Event extends StatelessWidget {
-  const _Event(this.event);
+  const _Event(this.event, {required this.images});
 
   final HistoryEvent event;
 
-  Future<void> _copy(BuildContext context) async {
-    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    final AppLocalizations l10n = AppLocalizations.of(context);
-    String outcome = l10n.commitCopied;
-    try {
-      await Clipboard.setData(ClipboardData(text: event.commit!));
-    } on Exception {
-      // The browser may refuse the access to the clipboard.
-      outcome = l10n.commitNotCopied;
-    }
-    messenger.showSnackBar(SnackBar(content: Text(outcome)));
-  }
+  /// Of a finding of an image: the commit is that of the run.
+  final bool images;
 
   @override
   Widget build(BuildContext context) {
@@ -321,7 +395,8 @@ class _Event extends StatelessWidget {
     final String type = switch (event.type) {
       EventType.opened => l10n.eventOpened,
       EventType.reopened => l10n.findingReopened,
-      EventType.solved => l10n.noLongerReported,
+      EventType.solved =>
+        event.imageRetired ? l10n.imageRetired : l10n.noLongerReported,
       EventType.acceptedUntil =>
         until == null
             ? l10n.filterAccepted
@@ -348,8 +423,19 @@ class _Event extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: AppSpacing.sm,
       children: <Widget>[
-        Text(compact ? sha : l10n.commit(sha)),
-        TextButton(onPressed: () => _copy(context), child: Text(l10n.copy)),
+        Flexible(
+          child: Text(
+            images
+                ? l10n.runAtCommit(sha)
+                : compact
+                ? sha
+                : l10n.commit(sha),
+          ),
+        ),
+        TextButton(
+          onPressed: () => _copyCommit(context, commitName!),
+          child: Text(l10n.copy),
+        ),
       ],
     );
 
@@ -376,7 +462,11 @@ class _Event extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(left: AppSpacing.lg),
               child: Text(
-                l10n.noLongerReportedExplanation,
+                !images
+                    ? l10n.noLongerReportedExplanation
+                    : event.imageRetired
+                    ? l10n.imageRetiredExplanation
+                    : l10n.imageNotReportedExplanation,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

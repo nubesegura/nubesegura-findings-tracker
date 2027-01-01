@@ -27,12 +27,16 @@
     "until": "2030-02-15"
   },
   "days_left": 25,
+  "image": null,
   "identifiers": [
     "SAMPLE-2030-0001"
   ],
   "opened_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "solved_commit": null,
   "last_seen": "2030-01-21T12:00:00+00:00",
+  "image_commit": null,
+  "image_digest": null,
+  "image_scanned_at": null,
   "count": 1,
   "history": [
     {
@@ -40,14 +44,16 @@
       "at": "2030-01-01T08:00:00+00:00",
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "tool_version": "1.0",
-      "until": null
+      "until": null,
+      "cause": null
     },
     {
       "type": "accepted",
       "at": "2030-01-06T09:00:00+00:00",
       "commit": null,
       "tool_version": null,
-      "until": "2030-02-15"
+      "until": "2030-02-15",
+      "cause": null
     }
   ]
 }

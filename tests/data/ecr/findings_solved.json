@@ -1,0 +1,61 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 2,
+  "findings": [
+    {
+      "finding_id": "00000000000000000000000000000009",
+      "repository_id": 900001,
+      "repository": "demo-shop",
+      "tool": "ecr",
+      "rule": "CVE-2099-0009",
+      "rule_name": null,
+      "severity": "high",
+      "state": "solved",
+      "file": null,
+      "line": null,
+      "resource": null,
+      "package": "samplehttp",
+      "versions": [
+        "4.5"
+      ],
+      "fix_versions": [],
+      "check_status": null,
+      "days_open": 15,
+      "overdue": false,
+      "opened_at": "2030-01-05T07:25:00+00:00",
+      "open_since": "2030-01-05T07:25:00+00:00",
+      "solved_at": "2030-01-20T07:25:00+00:00",
+      "cover": null,
+      "days_left": null,
+      "image": "ecr-useast2-demo-shop-jobs-org"
+    },
+    {
+      "finding_id": "00000000000000000000000000000008",
+      "repository_id": 900001,
+      "repository": "demo-shop",
+      "tool": "ecr",
+      "rule": "CVE-2099-0008",
+      "rule_name": null,
+      "severity": "medium",
+      "state": "solved",
+      "file": null,
+      "line": null,
+      "resource": null,
+      "package": "sampletls",
+      "versions": [
+        "1.0"
+      ],
+      "fix_versions": [],
+      "check_status": null,
+      "days_open": 13,
+      "overdue": false,
+      "opened_at": "2030-01-05T07:25:00+00:00",
+      "open_since": "2030-01-05T07:25:00+00:00",
+      "solved_at": "2030-01-18T07:25:00+00:00",
+      "cover": null,
+      "days_left": null,
+      "image": "ecr-useast2-demo-shop-api-org"
+    }
+  ],
+  "next": null
+}

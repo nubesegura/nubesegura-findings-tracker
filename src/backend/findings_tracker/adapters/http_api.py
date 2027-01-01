@@ -34,9 +34,9 @@ from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.domain.coverage import Result
 from findings_tracker.domain.exception_record import CoverEvent
 from findings_tracker.domain.history import Event, Status
-from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, PipAuditIdentity
+from findings_tracker.domain.identity import CheckovIdentity, EcrIdentity, GitleaksIdentity, PipAuditIdentity
 from findings_tracker.domain.report import ScanOrder, Severity, Tool
-from findings_tracker.domain.repository_state import ToolStatus
+from findings_tracker.domain.repository_state import ToolState, ToolStatus
 
 # Cognito names a federated user `<provider>_<name in the provider>`.
 PROVIDER_PREFIX = "IdentityCenter_"
@@ -60,7 +60,7 @@ _REPOSITORY_ID = r"[1-9][0-9]{0,12}"
 _FINDING_ID = r"[0-9a-f]{32}"
 _ORDER = r"([0-9]{4})-([0-9]{10})-([0-9]{4})"
 _TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,15}\+00:00"
-_FINDING_CURSOR = rf"[1-5]#{_TIME}#{_FINDING_ID}"
+_FINDING_CURSOR = rf"(?:[1-5]|45)#{_TIME}#{_FINDING_ID}"
 _SCAN_CURSOR = rf"{_TIME}#T?{_REPOSITORY_ID}#[a-z-]{{1,20}}"
 
 Response = dict[str, Any]
@@ -182,12 +182,17 @@ def _time(value: datetime | None) -> str | None:
 
 
 def _tool(status: ToolStatus) -> dict[str, object]:
+    scan = status.last_scan
+    # Only a failed scan of the images says why here.
+    failed_images = status.tool is Tool.ECR and status.state is ToolState.FAILED
     return {
         "tool": status.tool.value,
         "state": status.state.value,
         "last_scan_at": _time(status.last_scan.at) if status.last_scan else None,
         "last_success_at": _time(status.last_success_at),
         "old_by_days": status.old_by_days,
+        "reason": scan.reason.value if failed_images and scan and scan.reason else None,
+        "old_since": _time(status.old_since),
     }
 
 
@@ -272,8 +277,10 @@ def report_path(event: object) -> tuple[int, Tool, ScanOrder]:
 def finding_row(shown: ShownFinding) -> dict[str, object]:
     finding, identity = shown.finding, shown.finding.identity
     attributes = finding.attributes
+    file: str | None = None
     resource: str | None = None
     package: str | None = None
+    image: str | None = None
     match identity:
         case CheckovIdentity():
             rule, file, resource = identity.rule, identity.file, identity.resource
@@ -281,6 +288,8 @@ def finding_row(shown: ShownFinding) -> dict[str, object]:
             rule, file, package = min(identity.identifiers), identity.file, identity.package
         case GitleaksIdentity():
             rule, file = identity.rule, identity.file
+        case EcrIdentity():
+            rule, package, image = identity.vulnerability, identity.package or None, identity.image
     return {
         "finding_id": finding.finding_id,
         "repository_id": shown.repository_id,
@@ -310,6 +319,7 @@ def finding_row(shown: ShownFinding) -> dict[str, object]:
         if shown.cover
         else None,
         "days_left": shown.days_left,
+        "image": image,
     }
 
 
@@ -322,6 +332,7 @@ def _event(event: Event | CoverEvent) -> dict[str, object]:
         "commit": None if isinstance(event, CoverEvent) else event.commit,
         "tool_version": None if isinstance(event, CoverEvent) else event.tool_version,
         "until": until.isoformat() if until else None,
+        "cause": None if isinstance(event, CoverEvent) else event.cause and event.cause.value,
     }
 
 
@@ -342,11 +353,15 @@ def findings_body(page: FindingPage) -> Mapping[str, object]:
 def finding_body(detail: FindingDetail) -> Mapping[str, object]:
     finding = detail.shown.finding
     identity = finding.identity
+    image = detail.image
     return finding_row(detail.shown) | {
         "identifiers": sorted(identity.identifiers) if isinstance(identity, PipAuditIdentity) else [],
         "opened_commit": finding.opened_commit,
         "solved_commit": finding.solved_commit,
         "last_seen": _time(detail.last_seen),
+        "image_commit": image.commit if image else None,
+        "image_digest": image.digest if image else None,
+        "image_scanned_at": _time(image.scanned_at) if image else None,
         "history": [_event(each) for each in detail.events],
         "count": detail.count,
     }

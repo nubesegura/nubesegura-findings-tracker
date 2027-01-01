@@ -4,7 +4,13 @@ that the report could have had it."""
 from dataclasses import dataclass
 from typing import Protocol
 
-from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity
+from findings_tracker.domain.identity import (
+    CheckovIdentity,
+    EcrIdentity,
+    GitleaksIdentity,
+    Identity,
+    PipAuditIdentity,
+)
 
 
 class Evidence(Protocol):
@@ -68,3 +74,12 @@ class GitleaksEvidence:
             return False
         line = (identity.first_commit, identity.file, identity.rule, identity.origin_line)
         return not identity.files_only or line in self.exclusions
+
+
+@dataclass(frozen=True)
+class EcrEvidence:
+    """A successful report has every listed image whole, and an image that it does not list is retired: any finding
+    that is absent is gone."""
+
+    def evaluates(self, identity: Identity) -> bool:
+        return isinstance(identity, EcrIdentity)

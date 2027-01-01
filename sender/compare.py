@@ -31,7 +31,14 @@ from findings_tracker.domain.coverage import (
     match_of,
     values_of,
 )
-from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity, pair
+from findings_tracker.domain.identity import (
+    CheckovIdentity,
+    EcrIdentity,
+    GitleaksIdentity,
+    Identity,
+    PipAuditIdentity,
+    pair,
+)
 from findings_tracker.domain.report import (
     FailureReason,
     Report,
@@ -132,6 +139,8 @@ def _mark(identity: Identity) -> Match:
             return PipAuditMark(identity.file, identity.package, identity.identifiers)
         case GitleaksIdentity():
             return GitleaksMark(identity.rule, identity.file, identity.first_commit, identity.origin_line, 0)
+        case EcrIdentity():
+            raise ValueError("images have no marks")
 
 
 def compare(

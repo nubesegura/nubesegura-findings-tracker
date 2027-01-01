@@ -330,6 +330,21 @@ class _Row extends StatelessWidget {
   final bool preparing;
   final VoidCallback onDownload;
 
+  /// For the images, with what their scan does not check.
+  Widget _noFindings(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final Widget none = Mark(
+      Icons.check_circle,
+      l10n.stateNoFindings,
+      Theme.of(context).extension<StatusColors>()!.success,
+    );
+    if (scan.tool != Tool.ecr) return none;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[none, Text(l10n.imageCoverage)],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -346,16 +361,12 @@ class _Row extends StatelessWidget {
     final Widget result = switch (findings) {
       _ when scan.failed => Mark(
         Icons.sync_problem,
-        l10n.stateScanFailed,
+        scanFailure(l10n, scan.tool, scan.reason),
         theme.colorScheme.error,
       ),
       // Unknown: only that it finished, never "none".
       null => Text(l10n.toolFinished),
-      0 => Mark(
-        Icons.check_circle,
-        l10n.stateNoFindings,
-        theme.extension<StatusColors>()!.success,
-      ),
+      0 => _noFindings(context),
       _ => Text(l10n.findingsCount(findings)),
     };
     final Widget original = switch (report) {
