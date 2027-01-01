@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/exceptions.dart';
+import '../api/failures.dart';
 import '../api/findings.dart';
 import '../api/scans.dart';
 import '../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ import 'portal.dart';
 /// The destinations of the menu, in its order.
 enum PortalDestination {
   repositories(repositoriesPath, Icons.folder_outlined, Icons.folder),
+  accounts(accountsPath, Icons.cloud_outlined, Icons.cloud),
   findings(findingsPath, Icons.bug_report_outlined, Icons.bug_report),
   exceptions(exceptionsPath, Icons.verified_user_outlined, Icons.verified_user),
   scans(scansPath, Icons.fact_check_outlined, Icons.fact_check);
@@ -27,6 +29,7 @@ enum PortalDestination {
 
   String label(AppLocalizations l10n) => switch (this) {
     PortalDestination.repositories => l10n.repositories,
+    PortalDestination.accounts => l10n.accounts,
     PortalDestination.findings => l10n.findings,
     PortalDestination.exceptions => l10n.exceptions,
     PortalDestination.scans => l10n.scans,
@@ -112,31 +115,78 @@ class PortalShell extends StatelessWidget {
         ),
       ),
       bottomNavigationBar: current != null && compact
-          ? NavigationBar(
-              selectedIndex: current.index,
-              onDestinationSelected: (int i) => _go(context, i),
-              destinations: <Widget>[
-                for (final PortalDestination d in PortalDestination.values)
-                  NavigationDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
-                    label:
-                        d == PortalDestination.repositories && _tight(context)
-                        ? l10n.repositoriesShort
-                        : d.label(l10n),
-                    tooltip: d.label(l10n),
-                  ),
-              ],
-            )
+          ? _bar(context, current)
           : null,
     );
   }
 
-  /// The whole labels of four destinations do not fit a narrow phone with
-  /// large text.
-  static bool _tight(BuildContext context) =>
-      MediaQuery.sizeOf(context).width < 400 &&
-      MediaQuery.textScalerOf(context).scale(10) > 11;
+  /// Five labels share the width: on a narrow phone their text grows less and
+  /// the longest ones are shortened.
+  Widget _bar(BuildContext context, PortalDestination current) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final double width = MediaQuery.sizeOf(context).width;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: (width / 325).clamp(1, 1.3),
+      child: Builder(
+        builder: (BuildContext context) => _labels(
+          context,
+          NavigationBar(
+            selectedIndex: current.index,
+            onDestinationSelected: (int i) => _go(context, i),
+            destinations: <Widget>[
+              for (final PortalDestination d in PortalDestination.values)
+                NavigationDestination(
+                  icon: Icon(d.icon),
+                  selectedIcon: Icon(d.selectedIcon),
+                  label: _label(context, l10n, d),
+                  tooltip: d.label(l10n),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Without the letter spacing "Repositories" fits a slot of 70 pixels, that
+  /// of a phone of 360, at the normal text size.
+  static Widget _labels(BuildContext context, Widget bar) {
+    if (!_noSpacing(context)) return bar;
+    final ThemeData theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.copyWith(
+          labelMedium: theme.textTheme.labelMedium!.copyWith(letterSpacing: 0),
+        ),
+      ),
+      child: bar,
+    );
+  }
+
+  static bool _noSpacing(BuildContext context) =>
+      _slot(context) < 80 && MediaQuery.textScalerOf(context).scale(10) <= 10;
+
+  static double _slot(BuildContext context) =>
+      MediaQuery.sizeOf(context).width / PortalDestination.values.length;
+
+  /// "Repositories" needs about 80 pixels for each size of the text, 70
+  /// without spacing; "Accounts" only does not fit with large text.
+  static String _label(
+    BuildContext context,
+    AppLocalizations l10n,
+    PortalDestination d,
+  ) {
+    final double slot = _slot(context);
+    final double scale = MediaQuery.textScalerOf(context).scale(10) / 10;
+    return switch (d) {
+      PortalDestination.repositories
+          when slot < (_noSpacing(context) ? 70 : 80 * scale) =>
+        l10n.repositoriesShort,
+      PortalDestination.accounts when slot < 80 && scale > 1 =>
+        l10n.accountsShort,
+      _ => d.label(l10n),
+    };
+  }
 
   Widget _rail(BuildContext context, PortalDestination current) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -164,10 +214,12 @@ class PortalShell extends StatelessWidget {
   /// The menu opens each list with all of it.
   void _go(BuildContext context, int index) {
     final PortalDestination next = PortalDestination.values[index];
-    if (next == destination) return;
+    // A list under a destination goes back to it.
+    if (next == destination && onBack == null) return;
     portal.findingsFilter = const FindingsFilter();
     portal.scansFilter = const ScansFilter();
     portal.exceptionQuery = const ExceptionQuery();
+    portal.failuresFilter = const FailuresFilter();
     context.go(next.path);
   }
 }

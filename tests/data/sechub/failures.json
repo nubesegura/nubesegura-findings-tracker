@@ -1,0 +1,118 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 4,
+  "regions": [
+    "us-east-2",
+    "us-west-2"
+  ],
+  "controls": [
+    "SAMPLE.1",
+    "SAMPLE.2",
+    "SAMPLE.3",
+    "SAMPLE.4",
+    "SAMPLE.7"
+  ],
+  "failures": [
+    {
+      "finding_id": "00000000000000000000000000000001",
+      "account": {
+        "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "demo-prod",
+        "id_ending": "0000"
+      },
+      "region": "us-east-2",
+      "control": "SAMPLE.1",
+      "title": "Sample storage must block public access",
+      "severity": "high",
+      "state": "open",
+      "not_evaluated_since": null,
+      "resource": "sample-bucket",
+      "resource_type": "AwsS3Bucket",
+      "repo_name": "demo-web",
+      "days_open": 35,
+      "days_left": -5,
+      "overdue": true,
+      "opened_at": "2029-12-17T11:00:00+00:00",
+      "open_since": "2029-12-17T11:00:00+00:00",
+      "solved_at": null,
+      "first_seen": "2029-10-02T09:00:00+00:00",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation"
+    },
+    {
+      "finding_id": "00000000000000000000000000000002",
+      "account": {
+        "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "demo-prod",
+        "id_ending": "0000"
+      },
+      "region": "us-west-2",
+      "control": "SAMPLE.2",
+      "title": "Sample queues must be encrypted",
+      "severity": "high",
+      "state": "reopened",
+      "not_evaluated_since": null,
+      "resource": "sample-queue",
+      "resource_type": "AwsSqsQueue",
+      "repo_name": null,
+      "days_open": 3,
+      "days_left": 27,
+      "overdue": false,
+      "opened_at": "2029-11-05T11:00:00+00:00",
+      "open_since": "2030-01-18T11:00:00+00:00",
+      "solved_at": null,
+      "first_seen": "2029-10-02T09:00:00+00:00",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation"
+    },
+    {
+      "finding_id": "00000000000000000000000000000003",
+      "account": {
+        "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "demo-prod",
+        "id_ending": "0000"
+      },
+      "region": "us-east-2",
+      "control": "SAMPLE.7",
+      "title": "Sample roles must not allow every action",
+      "severity": "medium",
+      "state": "open",
+      "not_evaluated_since": "2030-01-19T11:00:00+00:00",
+      "resource": "sample-role",
+      "resource_type": "AwsIamRole",
+      "repo_name": null,
+      "days_open": 21,
+      "days_left": null,
+      "overdue": false,
+      "opened_at": "2029-12-28T11:00:00+00:00",
+      "open_since": "2029-12-28T11:00:00+00:00",
+      "solved_at": null,
+      "first_seen": "2029-10-02T09:00:00+00:00",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation"
+    },
+    {
+      "finding_id": "00000000000000000000000000000004",
+      "account": {
+        "ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name": null,
+        "id_ending": "0000"
+      },
+      "region": "us-east-2",
+      "control": "SAMPLE.4",
+      "title": "Sample logs should be kept for a year",
+      "severity": "informational",
+      "state": "open",
+      "not_evaluated_since": null,
+      "resource": "sample-log-group",
+      "resource_type": "AwsLogsLogGroup",
+      "repo_name": null,
+      "days_open": 1,
+      "days_left": null,
+      "overdue": false,
+      "opened_at": "2030-01-20T11:00:00+00:00",
+      "open_since": "2030-01-20T11:00:00+00:00",
+      "solved_at": null,
+      "first_seen": "2029-10-02T09:00:00+00:00",
+      "remediation_url": null
+    }
+  ],
+  "next": null
+}

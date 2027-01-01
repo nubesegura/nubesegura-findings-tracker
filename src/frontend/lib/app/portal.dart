@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart';
+
 import '../api/api_client.dart';
 import '../api/exceptions.dart';
+import '../api/failures.dart';
 import '../api/findings.dart';
 import '../api/scans.dart';
 import '../session/session.dart';
@@ -57,9 +60,16 @@ class Portal {
   final Session session;
   final ApiClient api;
 
+  /// The accounts as last read, for the screens that do not ask for them.
+  final ValueNotifier<Accounts?> accounts = ValueNotifier<Accounts?>(null);
+
+  Future<Accounts> readAccounts() async =>
+      accounts.value = await api.accounts();
+
   /// The conditions the lists open with.
   FindingsFilter findingsFilter = const FindingsFilter();
   ScansFilter scansFilter = const ScansFilter();
+  FailuresFilter failuresFilter = const FailuresFilter();
   ExceptionQuery exceptionQuery = const ExceptionQuery();
 
   /// Taken by the screen it opens.

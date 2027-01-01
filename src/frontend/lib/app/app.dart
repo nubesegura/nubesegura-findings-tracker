@@ -5,9 +5,12 @@ import '../api/api_client.dart';
 import '../l10n/app_localizations.dart';
 import '../session/return_address.dart';
 import '../session/session.dart';
+import '../ui/accounts_screen.dart';
 import '../ui/exception_form_screen.dart';
 import '../ui/exception_screen.dart';
 import '../ui/exceptions_screen.dart';
+import '../ui/failure_screen.dart';
+import '../ui/failures_screen.dart';
 import '../ui/finding_screen.dart';
 import '../ui/findings_screen.dart';
 import '../ui/mark_screen.dart';
@@ -131,6 +134,24 @@ class _PortalAppState extends State<PortalApp> {
           state.uri.hasQuery ? state.uri.path : null,
       routes: <RouteBase>[
         _destination(repositoriesPath, RepositoriesScreen(portal: portal)),
+        _destination(accountsPath, AccountsScreen(portal: portal)),
+        _destination(
+          failuresPath,
+          FailuresScreen(portal: portal),
+          routes: <RouteBase>[
+            GoRoute(
+              path: ':id',
+              builder: (_, GoRouterState state) {
+                final String id = state.pathParameters['id']!;
+                return FailureScreen(
+                  key: ValueKey<String>(id),
+                  portal: portal,
+                  id: id,
+                );
+              },
+            ),
+          ],
+        ),
         _destination(
           findingsPath,
           FindingsScreen(portal: portal),

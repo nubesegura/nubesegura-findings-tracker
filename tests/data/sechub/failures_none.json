@@ -1,0 +1,17 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 0,
+  "regions": [
+    "us-east-2",
+    "us-west-2"
+  ],
+  "controls": [
+    "SAMPLE.1",
+    "SAMPLE.2",
+    "SAMPLE.3",
+    "SAMPLE.4",
+    "SAMPLE.7"
+  ],
+  "failures": [],
+  "next": null
+}

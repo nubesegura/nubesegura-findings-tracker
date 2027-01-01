@@ -25,6 +25,9 @@ ROUTES = {
     "/api/exceptions": ("Findings", "/api/exceptions"),
     "/api/exceptions/{id}": ("Findings", "/api/exceptions/*"),
     "/api/exception-form": ("Findings", "/api/exception-form"),
+    "/api/accounts": ("Findings", "/api/accounts"),
+    "/api/failures": ("Findings", "/api/failures"),
+    "/api/failures/{finding_id}": ("Findings", "/api/failures/*"),
 }
 # POST routes, all of the exceptions function, and the path of its resource policy.
 WRITES = {
@@ -100,7 +103,8 @@ def test_findings_reads_the_table_and_report_one_scan_and_its_file() -> None:
     table = "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-history-org"
     findings, report, state = statements("FindingsRole"), statements("ReportRole"), statements("StateRole")
     identity = {"GroupLookup", "InstanceKey"}
-    assert set(findings) == identity | {"ReadHistory", "ReadItems", "ReadExceptions", "ReadAudit", "ListAudit"}
+    history_sids = {"ReadHistory", "ReadItems", "ReadExceptions", "ReadAudit", "ListAudit"}
+    assert set(findings) == identity | history_sids | {"ReadSechub"}
     assert set(report) == identity | {"ReadScan", "ReadReports"}
     assert all(findings[sid] == report[sid] == state[sid] for sid in identity)
     assert (findings["ReadHistory"]["Action"], findings["ReadItems"]["Action"]) == (
@@ -160,6 +164,18 @@ def test_only_a_user_of_identity_center_signs_in_and_only_to_the_site() -> None:
     allow = properties("SiteBucketPolicy")["PolicyDocument"]["Statement"][0]
     distribution = "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
     assert allow["Condition"] == {"StringEquals": {"AWS:SourceArn": {"Fn::Sub": distribution}}}
+
+
+def test_findings_only_reads_the_security_hub_table() -> None:
+    table = HISTORY.replace("-history-", "-sechub-")
+    assert grants("FindingsRole")["ReadSechub"] == (["dynamodb:Query", "dynamodb:GetItem"], table, None)
+    name = properties("FindingsFunction")["Environment"]["Variables"]["SECHUB_TABLE"]
+    assert name["Fn::Sub"][0] == properties("SechubTable", CORE)["TableName"]["Fn::Sub"][0]
+    role = properties("FindingsRole")["RoleName"]["Fn::Sub"][0]
+    assert f"role/{role}" in json.dumps(properties("SechubTable", CORE)["ResourcePolicy"])
+    workflow = (ROOT / ".github" / "workflows" / "apply.yml").read_text()
+    for path in ("/api/accounts", "/api/failures", f"/api/failures/{'0' * 32}"):
+        assert f'expect "$1" "$2" {path} 401' in workflow
 
 
 def test_the_state_function_reads_only_the_states() -> None:

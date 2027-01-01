@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/exception_rules.dart';
 import '../api/exceptions.dart';
+import '../api/failures.dart';
 import '../api/findings.dart';
 import '../api/state.dart';
 import '../app/app_theme.dart';
@@ -52,6 +53,78 @@ String statusLabel(AppLocalizations l10n, FindingStatus status) =>
       FindingStatus.falsePositive => l10n.typeFalsePositive,
       FindingStatus.revoked => l10n.typeRevoked,
     };
+
+String failureSeverityLabel(AppLocalizations l10n, FailureSeverity severity) =>
+    switch (severity) {
+      FailureSeverity.critical => l10n.severityCritical,
+      FailureSeverity.high => l10n.severityHigh,
+      FailureSeverity.medium => l10n.severityMedium,
+      FailureSeverity.low => l10n.severityLow,
+      FailureSeverity.informational => l10n.severityInformational,
+    };
+
+String failureStateLabel(AppLocalizations l10n, FailureStateFilter state) =>
+    switch (state) {
+      FailureStateFilter.open => l10n.findingOpen,
+      FailureStateFilter.reopened => l10n.findingReopened,
+      FailureStateFilter.suppressed => l10n.suppressed,
+      FailureStateFilter.solved => l10n.solved,
+      FailureStateFilter.notEvaluated => l10n.notEvaluated,
+    };
+
+/// The name of an account, or the end of its ID.
+String accountLabel(AppLocalizations l10n, AccountRef account) =>
+    account.name ?? l10n.idEnding(account.idEnding);
+
+/// The state of a failure, without what says whether it was evaluated.
+class FailureStatusMark extends StatelessWidget {
+  const FailureStatusMark(this.status, {super.key});
+
+  final FailureStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ThemeData theme = Theme.of(context);
+    final Color neutral = theme.colorScheme.onSurfaceVariant;
+    final (IconData icon, String text, Color color) = switch (status) {
+      FailureStatus.open => (
+        Icons.radio_button_unchecked,
+        l10n.findingOpen,
+        neutral,
+      ),
+      FailureStatus.reopened => (
+        Icons.replay,
+        l10n.findingReopened,
+        theme.extension<StatusColors>()!.warning,
+      ),
+      FailureStatus.suppressed => (
+        Icons.visibility_off,
+        l10n.suppressed,
+        neutral,
+      ),
+      // No success color: a resource that is gone proves no correction.
+      FailureStatus.solved => (Icons.history, l10n.solved, neutral),
+    };
+    return Mark(icon, text, color);
+  }
+}
+
+/// A warning mark for what the last report did not evaluate.
+class NotEvaluatedMark extends StatelessWidget {
+  const NotEvaluatedMark(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Mark(
+      Icons.help_outline,
+      text,
+      Theme.of(context).extension<StatusColors>()!.warning,
+    );
+  }
+}
 
 class Mark extends StatelessWidget {
   const Mark(this.icon, this.text, this.color, {super.key});

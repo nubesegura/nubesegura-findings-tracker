@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../session/session.dart';
 import 'exceptions.dart';
+import 'failures.dart';
 import 'findings.dart';
 import 'json.dart';
 import 'scans.dart';
@@ -89,6 +90,17 @@ class ApiClient {
     scansFromJson,
     query: <String, String>{...filter.query, 'cursor': ?cursor},
   );
+
+  Future<Accounts> accounts() => _json('/api/accounts', Accounts.fromJson);
+
+  Future<FailurePage> failures(FailuresFilter filter, String? cursor) => _json(
+    '/api/failures',
+    FailurePage.fromJson,
+    query: <String, String>{...filter.query, 'cursor': ?cursor},
+  );
+
+  Future<FailureDetail> failure(String id) =>
+      _json('/api/failures/${Uri.encodeComponent(id)}', FailureDetail.fromJson);
 
   Future<ExceptionList> exceptions() =>
       _json('/api/exceptions', ExceptionList.fromJson);

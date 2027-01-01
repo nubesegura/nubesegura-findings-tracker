@@ -1,0 +1,43 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "total": 1,
+  "regions": [
+    "us-east-2",
+    "us-west-2"
+  ],
+  "controls": [
+    "SAMPLE.1",
+    "SAMPLE.2",
+    "SAMPLE.3",
+    "SAMPLE.4",
+    "SAMPLE.7"
+  ],
+  "failures": [
+    {
+      "finding_id": "00000000000000000000000000000005",
+      "account": {
+        "ref": "dddddddddddddddddddddddddddddddd",
+        "name": "demo-logs",
+        "id_ending": "0000"
+      },
+      "region": "us-east-2",
+      "control": "SAMPLE.3",
+      "title": "Sample databases must not be public",
+      "severity": "critical",
+      "state": "suppressed",
+      "not_evaluated_since": null,
+      "resource": "sample-database",
+      "resource_type": "AwsRdsDbInstance",
+      "repo_name": null,
+      "days_open": 4,
+      "days_left": 3,
+      "overdue": false,
+      "opened_at": "2030-01-10T11:00:00+00:00",
+      "open_since": "2030-01-10T11:00:00+00:00",
+      "solved_at": null,
+      "first_seen": "2029-10-02T09:00:00+00:00",
+      "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation"
+    }
+  ],
+  "next": null
+}

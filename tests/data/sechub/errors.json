@@ -1,0 +1,33 @@
+{
+  "bad_request": {
+    "status": 400,
+    "body": {
+      "code": "bad_request"
+    }
+  },
+  "unauthorized": {
+    "status": 401,
+    "body": {
+      "code": "unauthorized"
+    }
+  },
+  "forbidden": {
+    "status": 403,
+    "body": {
+      "code": "forbidden"
+    }
+  },
+  "not_found": {
+    "status": 404,
+    "body": {
+      "code": "not_found"
+    }
+  },
+  "unavailable": {
+    "status": 503,
+    "body": {
+      "code": "unavailable",
+      "reference": "request-1"
+    }
+  }
+}

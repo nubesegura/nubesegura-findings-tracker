@@ -123,6 +123,202 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get accounts => 'Accounts';
+
+  @override
+  String get accountsShort => 'Accts.';
+
+  @override
+  String reportOf(String date) {
+    return 'Report of $date';
+  }
+
+  @override
+  String get seeAllFailures => 'See all failures';
+
+  @override
+  String get noReportRead => 'No report read yet';
+
+  @override
+  String get reportOld => 'The last report is more than 26 hours old';
+
+  @override
+  String reportUnused(String date, String reason) {
+    return 'The report of $date could not be used: $reason.';
+  }
+
+  @override
+  String reportListUnread(String date, String reason) {
+    return 'The list of reports could not be read on $date: $reason.';
+  }
+
+  @override
+  String dataOf(String date) {
+    return 'The data is of $date.';
+  }
+
+  @override
+  String get reasonUnreadable => 'it could not be read';
+
+  @override
+  String get reasonNotValid => 'its content is not valid';
+
+  @override
+  String get reasonTooLarge => 'it is too large';
+
+  @override
+  String get reasonUnknownVersion => 'its version is not known';
+
+  @override
+  String get reasonNoFindings => 'it has no findings';
+
+  @override
+  String idEnding(String digits) {
+    return 'ID ending $digits';
+  }
+
+  @override
+  String accountWithId(String name, String digits) {
+    return '$name (ID ending $digits)';
+  }
+
+  @override
+  String notScannedSeen(String date) {
+    return 'Not scanned. Last seen $date';
+  }
+
+  @override
+  String suppressedCount(int count) {
+    return '$count suppressed';
+  }
+
+  @override
+  String controlsNotEvaluated(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count controls not evaluated',
+      one: '1 control not evaluated',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String informationalCount(int count) {
+    return '$count Informational';
+  }
+
+  @override
+  String get severityInformational => 'Informational';
+
+  @override
+  String get failures => 'Failures';
+
+  @override
+  String get failure => 'Failure';
+
+  @override
+  String get controlResource => 'Control / Resource';
+
+  @override
+  String get region => 'Region';
+
+  @override
+  String get suppressed => 'Suppressed in Security Hub';
+
+  @override
+  String get solved => 'Solved';
+
+  @override
+  String get notEvaluated => 'Not evaluated';
+
+  @override
+  String notEvaluatedSince(String date) {
+    return 'Not evaluated since $date';
+  }
+
+  @override
+  String notEvaluatedExplanation(String date) {
+    return 'Not evaluated since $date. It stays open until a report proves that it was corrected.';
+  }
+
+  @override
+  String get suppressedExplanation =>
+      'Suppressed in Security Hub. Its deadline is paused.';
+
+  @override
+  String get noOpenFailures =>
+      'No open failures. Change the State filter to see earlier ones.';
+
+  @override
+  String get noFailureMatches => 'No failures match. Clear the filters.';
+
+  @override
+  String failuresCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count failures',
+      one: '1 failure',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get failureNotFound => 'This failure does not exist';
+
+  @override
+  String get goToFailures => 'Go to failures';
+
+  @override
+  String daysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days left',
+      one: '1 day left',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get noRepository => 'No repository';
+
+  @override
+  String get firstSeenSecurityHub => 'First seen by Security Hub';
+
+  @override
+  String get viewGuide => 'View AWS guide';
+
+  @override
+  String get viewGuideNewTab => 'View AWS guide, opens in a new tab';
+
+  @override
+  String get copyResource => 'Copy the resource';
+
+  @override
+  String get resourceCopied => 'Resource copied';
+
+  @override
+  String get resourceNotCopied => 'Could not copy the resource';
+
+  @override
+  String get eventNoLongerSuppressed =>
+      'No longer suppressed in Security Hub. Its deadline continues.';
+
+  @override
+  String get eventNotEvaluated => 'Not evaluated in this report';
+
+  @override
+  String get eventEvaluatedAgain => 'Evaluated again. It still fails.';
+
+  @override
+  String get causeComplies => 'The control complies';
+
+  @override
+  String get causeNotReported => 'The resource is no longer reported';
+
+  @override
   String get findings => 'Findings';
 
   @override
@@ -899,9 +1095,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String removeAccount(String id) {
     return 'Remove account $id';
   }
-
-  @override
-  String get region => 'Region';
 
   @override
   String get regions => 'Regions';
