@@ -8,5 +8,5 @@
   "SiteDomainName": "finding-tracker.nube-segura.com",
   "SiteStage": "own",
   "HooksExceptions": "write",
-  "SecurityHubSource": "off"
+  "SecurityHubSource": "on"
 }
