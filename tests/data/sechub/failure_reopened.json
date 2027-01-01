@@ -1,0 +1,47 @@
+{
+  "finding_id": "00000000000000000000000000000002",
+  "account": {
+    "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "name": "demo-prod",
+    "id_ending": "0000"
+  },
+  "region": "us-west-2",
+  "control": "SAMPLE.2",
+  "title": "Sample queues must be encrypted",
+  "severity": "high",
+  "state": "reopened",
+  "not_evaluated_since": null,
+  "resource": "sample-queue",
+  "resource_type": "AwsSqsQueue",
+  "repo_name": null,
+  "days_open": 3,
+  "days_left": 27,
+  "overdue": false,
+  "opened_at": "2029-11-05T11:00:00+00:00",
+  "open_since": "2030-01-18T11:00:00+00:00",
+  "solved_at": null,
+  "first_seen": "2029-10-02T09:00:00+00:00",
+  "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation",
+  "last_seen": "2030-01-21T11:00:00+00:00",
+  "suppressed_since": null,
+  "history": [
+    {
+      "type": "opened",
+      "at": "2029-11-05T11:00:00+00:00",
+      "run_id": "20291105T110000Z-0a1b2c3d",
+      "cause": null
+    },
+    {
+      "type": "solved",
+      "at": "2029-12-30T11:00:00+00:00",
+      "run_id": "20291230T110000Z-0a1b2c3d",
+      "cause": "complies"
+    },
+    {
+      "type": "reopened",
+      "at": "2030-01-18T11:00:00+00:00",
+      "run_id": "20300118T110000Z-0a1b2c3d",
+      "cause": null
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Entrypoint of the function of `GET /api/findings`, `/api/findings/{id}` and `/api/scans`."""
+"""Entrypoint of the function of the findings, the scans, the reading of exceptions and the Security Hub routes."""
 
 import os
 from typing import Any

@@ -286,6 +286,300 @@ abstract class AppLocalizations {
   /// **'{count} No severity'**
   String noSeverityCount(int count);
 
+  /// No description provided for @accounts.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts'**
+  String get accounts;
+
+  /// No description provided for @accountsShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Accts.'**
+  String get accountsShort;
+
+  /// No description provided for @reportOf.
+  ///
+  /// In en, this message translates to:
+  /// **'Report of {date}'**
+  String reportOf(String date);
+
+  /// No description provided for @seeAllFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'See all failures'**
+  String get seeAllFailures;
+
+  /// No description provided for @noReportRead.
+  ///
+  /// In en, this message translates to:
+  /// **'No report read yet'**
+  String get noReportRead;
+
+  /// No description provided for @reportOld.
+  ///
+  /// In en, this message translates to:
+  /// **'The last report is more than 26 hours old'**
+  String get reportOld;
+
+  /// No description provided for @reportUnused.
+  ///
+  /// In en, this message translates to:
+  /// **'The report of {date} could not be used: {reason}.'**
+  String reportUnused(String date, String reason);
+
+  /// No description provided for @reportListUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'The list of reports could not be read on {date}: {reason}.'**
+  String reportListUnread(String date, String reason);
+
+  /// No description provided for @dataOf.
+  ///
+  /// In en, this message translates to:
+  /// **'The data is of {date}.'**
+  String dataOf(String date);
+
+  /// No description provided for @reasonUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'it could not be read'**
+  String get reasonUnreadable;
+
+  /// No description provided for @reasonNotValid.
+  ///
+  /// In en, this message translates to:
+  /// **'its content is not valid'**
+  String get reasonNotValid;
+
+  /// No description provided for @reasonTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'it is too large'**
+  String get reasonTooLarge;
+
+  /// No description provided for @reasonUnknownVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'its version is not known'**
+  String get reasonUnknownVersion;
+
+  /// No description provided for @reasonNoFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'it has no findings'**
+  String get reasonNoFindings;
+
+  /// No description provided for @idEnding.
+  ///
+  /// In en, this message translates to:
+  /// **'ID ending {digits}'**
+  String idEnding(String digits);
+
+  /// No description provided for @accountWithId.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} (ID ending {digits})'**
+  String accountWithId(String name, String digits);
+
+  /// No description provided for @notScannedSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Not scanned. Last seen {date}'**
+  String notScannedSeen(String date);
+
+  /// No description provided for @suppressedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} suppressed'**
+  String suppressedCount(int count);
+
+  /// No description provided for @controlsNotEvaluated.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 control not evaluated} other{{count} controls not evaluated}}'**
+  String controlsNotEvaluated(int count);
+
+  /// No description provided for @informationalCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} Informational'**
+  String informationalCount(int count);
+
+  /// No description provided for @severityInformational.
+  ///
+  /// In en, this message translates to:
+  /// **'Informational'**
+  String get severityInformational;
+
+  /// No description provided for @failures.
+  ///
+  /// In en, this message translates to:
+  /// **'Failures'**
+  String get failures;
+
+  /// No description provided for @failure.
+  ///
+  /// In en, this message translates to:
+  /// **'Failure'**
+  String get failure;
+
+  /// No description provided for @controlResource.
+  ///
+  /// In en, this message translates to:
+  /// **'Control / Resource'**
+  String get controlResource;
+
+  /// No description provided for @region.
+  ///
+  /// In en, this message translates to:
+  /// **'Region'**
+  String get region;
+
+  /// No description provided for @suppressed.
+  ///
+  /// In en, this message translates to:
+  /// **'Suppressed in Security Hub'**
+  String get suppressed;
+
+  /// No description provided for @solved.
+  ///
+  /// In en, this message translates to:
+  /// **'Solved'**
+  String get solved;
+
+  /// No description provided for @notEvaluated.
+  ///
+  /// In en, this message translates to:
+  /// **'Not evaluated'**
+  String get notEvaluated;
+
+  /// No description provided for @notEvaluatedSince.
+  ///
+  /// In en, this message translates to:
+  /// **'Not evaluated since {date}'**
+  String notEvaluatedSince(String date);
+
+  /// No description provided for @notEvaluatedExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'Not evaluated since {date}. It stays open until a report proves that it was corrected.'**
+  String notEvaluatedExplanation(String date);
+
+  /// No description provided for @suppressedExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'Suppressed in Security Hub. Its deadline is paused.'**
+  String get suppressedExplanation;
+
+  /// No description provided for @noOpenFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'No open failures. Change the State filter to see earlier ones.'**
+  String get noOpenFailures;
+
+  /// No description provided for @noFailureMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No failures match. Clear the filters.'**
+  String get noFailureMatches;
+
+  /// No description provided for @failuresCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 failure} other{{count} failures}}'**
+  String failuresCount(int count);
+
+  /// No description provided for @failureNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This failure does not exist'**
+  String get failureNotFound;
+
+  /// No description provided for @goToFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to failures'**
+  String get goToFailures;
+
+  /// No description provided for @daysLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 day left} other{{count} days left}}'**
+  String daysLeft(int count);
+
+  /// No description provided for @noRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'No repository'**
+  String get noRepository;
+
+  /// No description provided for @firstSeenSecurityHub.
+  ///
+  /// In en, this message translates to:
+  /// **'First seen by Security Hub'**
+  String get firstSeenSecurityHub;
+
+  /// No description provided for @viewGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'View AWS guide'**
+  String get viewGuide;
+
+  /// No description provided for @viewGuideNewTab.
+  ///
+  /// In en, this message translates to:
+  /// **'View AWS guide, opens in a new tab'**
+  String get viewGuideNewTab;
+
+  /// No description provided for @copyResource.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the resource'**
+  String get copyResource;
+
+  /// No description provided for @resourceCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Resource copied'**
+  String get resourceCopied;
+
+  /// No description provided for @resourceNotCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy the resource'**
+  String get resourceNotCopied;
+
+  /// No description provided for @eventNoLongerSuppressed.
+  ///
+  /// In en, this message translates to:
+  /// **'No longer suppressed in Security Hub. Its deadline continues.'**
+  String get eventNoLongerSuppressed;
+
+  /// No description provided for @eventNotEvaluated.
+  ///
+  /// In en, this message translates to:
+  /// **'Not evaluated in this report'**
+  String get eventNotEvaluated;
+
+  /// No description provided for @eventEvaluatedAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Evaluated again. It still fails.'**
+  String get eventEvaluatedAgain;
+
+  /// No description provided for @causeComplies.
+  ///
+  /// In en, this message translates to:
+  /// **'The control complies'**
+  String get causeComplies;
+
+  /// No description provided for @causeNotReported.
+  ///
+  /// In en, this message translates to:
+  /// **'The resource is no longer reported'**
+  String get causeNotReported;
+
   /// No description provided for @findings.
   ///
   /// In en, this message translates to:
@@ -1605,12 +1899,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remove account {id}'**
   String removeAccount(String id);
-
-  /// No description provided for @region.
-  ///
-  /// In en, this message translates to:
-  /// **'Region'**
-  String get region;
 
   /// No description provided for @regions.
   ///

@@ -1,0 +1,88 @@
+{
+  "generated_at": "2030-01-21T12:00:00+00:00",
+  "report_at": "2030-01-19T11:00:00+00:00",
+  "old": true,
+  "failed_reading": null,
+  "accounts": [
+    {
+      "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "demo-prod",
+      "id_ending": "0000",
+      "state": "with_findings",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 1,
+        "low": 0,
+        "informational": 0
+      },
+      "suppressed": 0,
+      "controls_not_evaluated": 26,
+      "last_report_at": "2030-01-19T11:00:00+00:00"
+    },
+    {
+      "ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "name": null,
+      "id_ending": "0000",
+      "state": "with_findings",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "informational": 1
+      },
+      "suppressed": 0,
+      "controls_not_evaluated": 0,
+      "last_report_at": "2030-01-19T11:00:00+00:00"
+    },
+    {
+      "ref": "cccccccccccccccccccccccccccccccc",
+      "name": "demo-new",
+      "id_ending": "0000",
+      "state": "not_scanned",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "informational": 0
+      },
+      "suppressed": 0,
+      "controls_not_evaluated": null,
+      "last_report_at": "2030-01-15T11:00:00+00:00"
+    },
+    {
+      "ref": "dddddddddddddddddddddddddddddddd",
+      "name": "demo-logs",
+      "id_ending": "0000",
+      "state": "no_open_findings",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "informational": 0
+      },
+      "suppressed": 1,
+      "controls_not_evaluated": 1,
+      "last_report_at": "2030-01-19T11:00:00+00:00"
+    },
+    {
+      "ref": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "name": "demo-data",
+      "id_ending": "0000",
+      "state": "no_findings",
+      "open_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "informational": 0
+      },
+      "suppressed": 0,
+      "controls_not_evaluated": 3,
+      "last_report_at": "2030-01-19T11:00:00+00:00"
+    }
+  ]
+}

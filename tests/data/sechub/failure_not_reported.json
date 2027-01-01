@@ -1,0 +1,41 @@
+{
+  "finding_id": "00000000000000000000000000000006",
+  "account": {
+    "ref": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "name": "demo-data",
+    "id_ending": "0000"
+  },
+  "region": "us-east-2",
+  "control": "SAMPLE.1",
+  "title": "Sample storage must block public access",
+  "severity": "high",
+  "state": "solved",
+  "not_evaluated_since": null,
+  "resource": "sample-old-bucket",
+  "resource_type": "AwsS3Bucket",
+  "repo_name": null,
+  "days_open": 10,
+  "days_left": null,
+  "overdue": false,
+  "opened_at": "2030-01-02T11:00:00+00:00",
+  "open_since": "2030-01-02T11:00:00+00:00",
+  "solved_at": "2030-01-12T11:00:00+00:00",
+  "first_seen": "2029-10-02T09:00:00+00:00",
+  "remediation_url": "https://docs.aws.amazon.com/console/securityhub/SAMPLE.1/remediation",
+  "last_seen": "2030-01-11T11:00:00+00:00",
+  "suppressed_since": null,
+  "history": [
+    {
+      "type": "opened",
+      "at": "2030-01-02T11:00:00+00:00",
+      "run_id": "20300102T110000Z-0a1b2c3d",
+      "cause": null
+    },
+    {
+      "type": "solved",
+      "at": "2030-01-12T11:00:00+00:00",
+      "run_id": "20300112T110000Z-0a1b2c3d",
+      "cause": "not_reported"
+    }
+  ]
+}

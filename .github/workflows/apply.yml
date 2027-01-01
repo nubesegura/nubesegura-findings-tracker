@@ -144,6 +144,9 @@ jobs:
             expect "$1" "$2" /api/findings/00000000000000000000000000000000 401
             expect "$1" "$2" /api/scans 401
             expect "$1" "$2" /api/scans/1/checkov/0001-0000000001-0001/report 401
+            expect "$1" "$2" /api/accounts 401
+            expect "$1" "$2" /api/failures 401
+            expect "$1" "$2" /api/failures/00000000000000000000000000000000 401
           }
           check_site "AWS address" "$domain"
           if [[ $site != prepare ]]; then

@@ -588,6 +588,60 @@ Resources:
       SourceAccount: !Ref "AWS::AccountId"
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/exception-form
 
+  AccountsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/accounts
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  AccountsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/accounts
+
+  FailuresRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/failures
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  FailuresPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/failures
+
+  FailureRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /api/failures/{finding_id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub integrations/${FindingsIntegration}
+
+  FailurePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FindingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/failures/*
+
   ExceptionsIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
@@ -1014,6 +1068,13 @@ Resources:
                 Effect: Allow
                 Action: dynamodb:Query
                 Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+              # The history of Security Hub, only read: its table denies this role every write.
+              - Sid: ReadSechub
+                Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:GetItem
+                Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
               # The audit of the exceptions, shown in the detail: list and read that prefix only.
               - Sid: ReadAudit
                 Effect: Allow
@@ -1104,6 +1165,7 @@ Resources:
           HISTORY_TABLE: !Sub ["tb-${R}-fndtrack-history-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           EXCEPTIONS_TABLE: !Sub ["tb-${R}-fndtrack-exceptions-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           REPORTS_BUCKET: !Sub ["bckt-${R}-fndtrack-reports-${AWS::AccountId}-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
+          SECHUB_TABLE: !Sub ["tb-${R}-fndtrack-sechub-org", {R: !Join ["", !Split ["-", !Ref "AWS::Region"]]}]
           HOOKS_EXCEPTIONS: !If [HooksRead, !Ref HooksExceptions, !Ref "AWS::NoValue"]
           HOOKS_TABLE: !If
             - HooksRead
