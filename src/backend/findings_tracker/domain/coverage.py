@@ -4,7 +4,7 @@ module, on the identities that `adapters.tools` gives. Pure: the present day com
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity
@@ -152,6 +152,18 @@ def results_at(identity: Identity, identities: Sequence[Identity]) -> list[int]:
     """The positions in `identities` of the results at the place of `identity`, which a mark counts together."""
     place = _place(identity)
     return [position for position, other in enumerate(identities) if _place(other) == place]
+
+
+def dates_at_places(identities: Sequence[Identity], dates: Sequence[datetime]) -> list[list[datetime]]:
+    """For each identity, the dates of all the results at its place (`results_at`), oldest first. The places are
+    grouped once for all the identities, and those of one place share the list."""
+    places = [_place(identity) for identity in identities]
+    grouped: dict[tuple[object, ...], list[datetime]] = {}
+    for place, each in zip(places, dates, strict=True):
+        grouped.setdefault(place, []).append(each)
+    for at_place in grouped.values():
+        at_place.sort()
+    return [grouped[place] for place in places]
 
 
 def matching(

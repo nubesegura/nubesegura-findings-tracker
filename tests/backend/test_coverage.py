@@ -1,7 +1,7 @@
 """What covers a finding (design 2.3, criteria 2.1 to 2.3 and 2.7)."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -15,6 +15,7 @@ from findings_tracker.domain.coverage import (
     Result,
     SoftwareScope,
     covering,
+    dates_at_places,
     days_used,
     match_of,
     values_of,
@@ -135,3 +136,10 @@ def test_a_match_has_exactly_its_keys() -> None:
     ):
         with pytest.raises(ValueError):
             match_of(result, values)
+
+
+def test_the_dates_of_a_place_are_grouped_and_oldest_first() -> None:
+    first, second, third = (datetime(2030, 1, day, tzinfo=UTC) for day in (1, 2, 3))
+    identities: list[Identity] = [CHECKOV, LEAK, replace(CHECKOV, number=2)]
+
+    assert dates_at_places(identities, [third, second, first]) == [[first, third], [second], [first, third]]
