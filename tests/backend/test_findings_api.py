@@ -4,9 +4,11 @@ import base64
 import gzip
 import importlib
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -19,8 +21,20 @@ from findings_tracker.adapters.history_table import DynamoHistory
 from findings_tracker.adapters.report_store import S3ReportStore
 from findings_tracker.application.migrate import Move, StoredFinding
 from findings_tracker.application.process import Pending, Stream, StreamRecord
+from findings_tracker.application.read_findings import Filters, History, Listed, ReadFindings, ReceivedScan
+from findings_tracker.domain.coverage import CheckovMark, GitleaksMark, Match, PipAuditMark, Result
+from findings_tracker.domain.exception_record import ExceptionRecord, RecordType
 from findings_tracker.domain.history import Event, EventType, Finding, Outcome, ScanRecord, Status, StreamState
-from findings_tracker.domain.identity import Attributes, CheckovIdentity, FindingKey, PipAuditIdentity, key_of
+from findings_tracker.domain.identity import (
+    Attributes,
+    CheckovIdentity,
+    FindingKey,
+    GitleaksIdentity,
+    Identity,
+    PipAuditIdentity,
+    key_of,
+)
+from findings_tracker.domain.registry import load_registry
 from findings_tracker.domain.report import MAX_COMPRESSED_BYTES, FailureReason, ScanOrder, Severity, Tool
 from services.findings.app import build as build_findings
 from services.report.app import build as build_report
@@ -447,3 +461,117 @@ def test_a_history_that_cannot_be_read_gives_503(cloud: Cloud, route: str, path:
         assert download(cloud)["statusCode"] == 503
     else:
         assert get(cloud, route, None, **path)[0] == 503
+
+
+class Stored:
+    """The active findings and the marks in memory, for the rules that do not depend on the table."""
+
+    def __init__(self, listed: list[Listed], marks: list[ExceptionRecord]) -> None:
+        self.rows, self.marks = listed, marks
+
+    def records(self) -> dict[Stream, StreamRecord]:
+        return {}
+
+    def listed(self, *, solved: bool) -> list[Listed]:
+        return self.rows
+
+    def history(self, finding_id: str) -> History:
+        [row] = [each for each in self.rows if each.finding.finding_id == finding_id]
+        opened = Event(finding_id, EventType.OPENED, ORDER, row.finding.open_since, "a" * 40, "1.0")
+        return History(row.stream, row.finding, [opened])
+
+    def received(self, before: str | None) -> list[ReceivedScan]:
+        return []
+
+    def all(self) -> list[ExceptionRecord]:
+        return self.marks
+
+
+def read_of(stored: Stored) -> ReadFindings:
+    registry = load_registry(Path(ENVIRON["REGISTRY_FILE"]).read_bytes())
+    return ReadFindings(registry, stored, stored, {}, lambda: NOW)
+
+
+def listed(number: int, tool: Tool, identity: Identity, days: int, position: str) -> Listed:
+    base = finding(number, Severity.HIGH, days)
+    return Listed(position, Stream(PUBLIC, tool), replace(base, identity=identity, key=key_of(identity)))
+
+
+def marked(name: str, scope: Match) -> ExceptionRecord:
+    since = NOW - timedelta(days=45)
+    return ExceptionRecord(name, name, int(PUBLIC), RecordType.FALSE_POSITIVE, scope, "sample", since, "someone")
+
+
+def identity_of(tool: Tool, place: int, result: int) -> Identity:
+    if tool is Tool.CHECKOV:
+        return CheckovIdentity("SC-SAMPLE-1", "template.yaml", f"Sample{place}", result)
+    if tool is Tool.GITLEAKS:
+        return GitleaksIdentity("sample-rule", "sample.txt", "a" * 40, frozenset({"a" * 40}), result, False, place)
+    return PipAuditIdentity("requirements.txt", f"samplelib{place}", frozenset({f"SAMPLE-{result}"}))
+
+
+def test_the_marks_of_places_with_several_results_answer_as_before() -> None:
+    # Two results at each place, opened 50 and 40 days ago; the counts 1, 2 and 3 are under, at and over them.
+    wanted = [
+        (100 * t + 10 * place + result, tool, place, result)
+        for result in (1, 2)
+        for t, tool in ((3, Tool.GITLEAKS), (1, Tool.CHECKOV), (2, Tool.PIP_AUDIT))
+        for place in (1, 2, 3)
+    ]
+    rows = [
+        listed(number, tool, identity_of(tool, place, result), 60 - 10 * result, f"{position:02d}")
+        for position, (number, tool, place, result) in enumerate(wanted)
+    ]
+    marks = [marked(f"c{n}", CheckovMark("SC-SAMPLE-1", "template.yaml", f"Sample{n}", n)) for n in (1, 2, 3)]
+    marks += [marked(f"g{n}", GitleaksMark("sample-rule", "sample.txt", "a" * 40, n, n)) for n in (1, 2, 3)]
+    marks += [marked("p1", PipAuditMark("requirements.txt", "samplelib1", frozenset({"SAMPLE-2"})))]
+    read = read_of(Stored(rows, marks))
+
+    def shown(filters: Filters, after: str | None = None) -> list[tuple[int, str | None, int | None, bool]]:
+        page = read.page(filters, after)
+        return [
+            (int(each.finding.finding_id, 16), each.cover.id if each.cover else None, each.days_left, each.overdue)
+            for each in page.findings
+        ]
+
+    def detail(number: int) -> tuple[int | None, list[tuple[str, int]]]:
+        found = read.detail(f"{number:032x}")
+        return found.count, [(each.type.value, (NOW - each.at).days) for each in found.events]
+
+    opened = [(311, None, -15, True), (111, None, -15, True), (211, None, -20, True), (221, None, -20, True)]
+    opened += [(231, None, -20, True), (312, None, -10, True), (112, None, -10, True), (222, None, -10, True)]
+    opened += [(232, None, -10, True)]
+    assert shown(Filters()) == opened
+    assert shown(Filters(), read.page(Filters()).positions[2]) == opened[3:]
+    covered = shown(Filters(covered=Result.FALSE_POSITIVE))
+    assert covered == [
+        (321, "g2", 25, False),
+        (331, "g3", 25, False),
+        (121, "c2", 25, False),
+        (131, "c3", 25, False),
+        (322, "g2", 30, False),
+        (332, "g3", 30, False),
+        (122, "c2", 30, False),
+        (132, "c3", 30, False),
+        (212, "p1", 30, False),
+    ]
+    exceeded = (2, [("opened", 50), ("false_positive", 45), ("count_exceeded", 40)])
+    assert detail(111) == detail(311) == exceeded
+    assert detail(122) == detail(332) == (2, [("opened", 40), ("false_positive", 40)])
+    assert detail(212) == (1, [("opened", 40), ("false_positive", 40)])
+
+
+@pytest.mark.parametrize("same_place", [False, True], ids=["different-places", "same-place"])
+def test_ten_thousand_findings_of_one_stream_are_assessed_in_time(same_place: bool) -> None:
+    rows = [
+        listed(n, Tool.CHECKOV, identity_of(Tool.CHECKOV, 0 if same_place else n, n), 40, f"{n:05d}")
+        for n in range(10_000)
+    ]
+    stored = Stored(rows, [marked("c", CheckovMark("SC-SAMPLE-1", "template.yaml", "Sample0", 10_000))])
+    read = read_of(stored)
+
+    started = time.process_time()
+    assessed = read.active(stored.all(), NOW)
+
+    assert time.process_time() - started < 2
+    assert sum(each.shown.cover is not None for each in assessed) == (10_000 if same_place else 1)

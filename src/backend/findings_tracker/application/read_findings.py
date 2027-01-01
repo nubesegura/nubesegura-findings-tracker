@@ -253,11 +253,10 @@ class ReadFindings:
             branch=repository.branch,
             counted=False,
         )
-        named = []
-        for identity, entries in zip(identities, found, strict=True):
-            since = sorted(findings[position].open_since for position in coverage.results_at(identity, identities))
-            named.append([_naming(by_id[entry.id], since) for entry in entries])
-        return named
+        dates = coverage.dates_at_places(identities, [finding.open_since for finding in findings])
+        return [
+            [_naming(by_id[entry.id], since) for entry in entries] for since, entries in zip(dates, found, strict=True)
+        ]
 
     def scans(self, repository_id: int | None, tool: Tool | None, before: str | None = None) -> ScanPage:
         self._check_repository(repository_id)
