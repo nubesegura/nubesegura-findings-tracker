@@ -146,7 +146,7 @@ that has one. The scan covers **only operating system packages**, not the librar
 ### What it needs besides the above
 
 - `ecr` in the `workflows` of the entry, with the file that publishes the images.
-- A read role of the repository, given by the registry. Its trust also names the workflow (`name:`).
+- A read role of the repository, given by the registry. Its trust names the workflow file and the branch.
 - Two secrets: `ECR_READ_ROLE_ARN` (the role) and `FINDINGS_INGEST_URL`. Both go as `env`, never as variables.
 - The registered branch as the default branch: GitHub runs `schedule` only there.
 - Image names like `ecr-useast2-<context>-<image>-org`. They are visible in the workflow file and in its log: **never
@@ -215,7 +215,7 @@ jobs:
 - Keep the `if:` of the registered branch, also with `!cancelled()`.
 - No `pull_request_target`, `workflow_run` or `secrets: inherit`.
 - Pin the action by full commit SHA.
-- No other workflow file of the registered branch may have the same `name:` as this one: the role trusts the name.
+- Do not rename or move the workflow file that publishes: the role trusts its path.
 - One image that ECR can never scan stops the updates of **all** the images of the repository.
 - One report has at most 20 images and 10,000 findings. Over either, it is a failed scan (`too_large`).
 

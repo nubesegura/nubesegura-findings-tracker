@@ -1,11 +1,15 @@
 # nubesegura-findings-tracker
 
-Receives the reports of the security tools of each repository, keeps the history of their findings and shows it,
-behind sign-in, to the security operations group.
+Receives the reports of the security tools of each repository, including the scan results of its container images in
+Amazon ECR, reads the Security Hub report of the accounts, keeps the history of what they find and shows it, behind
+sign-in, to the security operations group.
 
 **Status:** in construction, with real reports. The portal has the screens Repositories, Findings, with
-the detail of each finding, and Scans, with the download of the original report. `config/repositories.json` lists the
-first two pilots and three public test repositories with findings on purpose; the other pilots join later.
+the detail of each finding, Scans, with the download of the original report, and Accounts, with the failures of
+Security Hub and the history of each one. `config/repositories.json` lists the first two pilots and three public test
+repositories with findings on purpose, one of them for container images; the other pilots join later. The design is in
+[docs/architecture.md](docs/architecture.md), its operation in [docs/runbook.md](docs/runbook.md) and what a
+repository does to send in [docs/sending-step.md](docs/sending-step.md).
 
 ## Local demonstration
 

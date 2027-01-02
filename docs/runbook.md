@@ -4,7 +4,7 @@ Security account. Operator actions use the `CloudOps` role.
 
 | Stack | Region | Content |
 |---|---|---|
-| `stk-useast2-fndtrack-core-org` | us-east-2 | History, exceptions, reports, reception, the API of the pipelines, processing, alerts, budget |
+| `stk-useast2-fndtrack-core-org` | us-east-2 | History, exceptions, reports, reception, the API of the pipelines, processing, the Security Hub reader and its table, alerts, budget |
 | `stk-useast2-fndtrack-portal-org` | us-east-2 | Site, sign-in, portal API, `state`, `findings`, `report`, `exceptions` and `cutoff` functions |
 | `stk-useast1-fndtrack-edge-org` | us-east-1 | Alarm of the site and its topic, which calls `cutoff`; certificate of the site |
 
@@ -231,8 +231,68 @@ A new pool or distribution means step 8 again.
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
 The revert keeps the log groups that the change created: `scripts/changesets.sh` stops a plan that removes them.
 **Once a report of ECR images was received, also a failed one**, never go back to a version before the one that added
-ECR images: the code before it does not know this tool and leaves the portal without screens. To stop new reports, take
+ECR images (commit `9dbe5f1`): the code before it does not know this tool and leaves the portal without screens. To stop new reports, take
 `ecr` out of the entry in `config/repositories.json`.
+
+## Security Hub source
+
+The reader `fnc-useast2-fndtrack-sechub-org` reads the report of the Security Hub report project at 11:50, 12:50, 17:50
+and 23:50 UTC. What it does is in [architecture](architecture.md#security-hub).
+
+### Turn it on and off
+
+Set `SecurityHubSource` in `parameters/org.json` to `on` or `off` in a pull request, merge, `deploy`, read the change set
+and `apply`.
+
+- **Before `on`:** the report project must admit `iamr-useast2-fndtrack-sechub-org` in the policies of its bucket and of
+  its key.
+- **Have `apply` end at least 10 minutes before a reading.**
+- **`off`** removes the access of the reader to the bucket and the key, the schedule, its group and role, and the alarm.
+  The table and the function stay, and the portal shows the last data, marked as old after 26 hours.
+
+### The alarm `sechub`
+
+`alrm-useast2-fndtrack-sechub-org` is in ALARM while the failure queue of the reader holds a message: a reading failed,
+or the schedule could not start the reader. A message lasts 10 hours, so a fault that goes on sends an email every day.
+Nothing has to be reprocessed and the queue does not have to be emptied: the next reading repeats what is left.
+
+Read the log of the reader:
+
+```bash
+aws logs filter-log-events --profile <profile> --region us-east-2 \
+  --log-group-name /aws/lambda/fnc-useast2-fndtrack-sechub-org --start-time <milliseconds since 1970>
+```
+
+| In the log (`result`, `reason`) | It means | Do |
+|---|---|---|
+| `failed`, `unreadable` | The list or a report is missing or denied | Check with the report project that the file exists and that its bucket, key and alias still admit the reader |
+| `failed`, `not_valid`, `unknown_version`, `no_findings` or `too_large` | The list or the report is not what the reader admits | Ask the report project to correct it. A change of its fields or version needs a change here first |
+| `not_processed` (with the type of the error) | A temporary or unexpected fault | Wait for the next reading; if it repeats, fix what the type of the error names |
+| `configuration_error` | A variable of the function is missing | Correct the template and deploy |
+| No line of that time | The reader was not started, or was stopped before it could log | Look at the schedule `evs-useast2-fndtrack-sechub-org` and the metrics of the function |
+
+Other results (`processed`, `up_to_date`, `deferred`, `superseded`, `off`) are not failures. `deferred` means that the
+time ran short: the next reading goes on.
+
+A failed reading changes no finding, and the portal shows "Scan failed". A failed list stops every report until it can
+be read.
+
+### Restore or rebuild its table
+
+**Restore.** Point-in-time recovery keeps 35 days. Follow "Restore of the table of exceptions", with these changes:
+
+- Use `tb-useast2-fndtrack-sechub-org`, restored to `tb-useast2-fndtrack-sechub-restore-org`.
+- Instead of cutting the portal API, turn the source off (above), and turn it on again at the end.
+- The statement `DenyWriteItems` to change, for a time, is that of `SechubTable` (only the reader puts items).
+
+**Rebuild.** With an empty table, the next reading processes every report that the list still has (the report project
+keeps them 365 days); the identifiers of findings and accounts change, and so do the addresses of their pages. Do not
+replace a table that holds items without a reviewed plan.
+
+### Going back to an earlier version
+
+Keep the table (see "Table of Security Hub left behind after a failed deployment"). The report admits an optional
+`project_name` only from commit `70704ce`: once the report project sends it, every reading of an earlier version fails.
 
 ## Own address
 
@@ -591,4 +651,4 @@ The lifecycle rules are not affected by that statement: reports leave after 365 
   the same edit.
 - Whoever can read the function configuration sees the names of the private repositories.
 - CloudFormation does not detect drift in the table policies: after each deployment compare the output of
-  `aws dynamodb get-resource-policy`, for both tables, with the template.
+  `aws dynamodb get-resource-policy`, for the three tables, with the template.
