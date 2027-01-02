@@ -45,6 +45,16 @@
         "gitleaks": ".github/workflows/findings-report.yml"
       },
       "epoch": 1
+    },
+    {
+      "repository_id": 1521247574,
+      "visibility": "public",
+      "name": "nubesegura-findings-honeypot-image",
+      "branch": "main",
+      "workflows": {
+        "ecr": ".github/workflows/publish-image.yml"
+      },
+      "epoch": 1
     }
   ]
 }
