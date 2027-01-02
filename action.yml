@@ -1,15 +1,16 @@
-# The sending step: one scan of the repository of the caller, and its report. Contract: docs/sending-step.md.
+# The sending step: one scan of the repository of the caller or of its images, and its report. Contract: docs/sending-step.md.
 # `mode: check` compares the scan with the exceptions of the portal instead of sending it, and can stop the job;
 # `mode: ask` only reads them, for the job of Checkov that must not have the token of the rules.
-# The caller checks out the code (and, for Checkov, the rules) and gives FINDINGS_INGEST_URL as `env` of this step.
+# The caller checks out the code (and, for Checkov, the rules) and gives FINDINGS_INGEST_URL as `env` of this step;
+# for `ecr`, also ECR_READ_ROLE_ARN, the role that reads the images.
 # A tool that cannot be installed or does not end is sent as a failed scan. If Python itself cannot be set up, the
 # step fails and nothing is sent.
 name: findings-report
-description: Runs one of Checkov, pip-audit or gitleaks and sends its report to the findings tracker, or checks it.
+description: Runs one of Checkov, pip-audit, gitleaks or ECR and sends its report to the findings tracker, or checks it.
 
 inputs:
   tool:
-    description: checkov, pip-audit or gitleaks
+    description: checkov, pip-audit, gitleaks or ecr (only with `send`)
     required: true
   repository:
     description: Folder of the checkout that is scanned
@@ -23,6 +24,9 @@ inputs:
   environment:
     description: Checkov only. Rule set
     default: prod
+  images:
+    description: ecr only. All the image names, separated by spaces; or exactly `none`, to retire the last one
+    default: ""
   mode:
     description: send; check (stops with open findings, 1, or an incomplete scan, 2); or ask (only the exceptions)
     default: send
@@ -48,6 +52,7 @@ runs:
         update-environment: false
       env:
         FINDINGS_INGEST_URL: ""
+        ECR_READ_ROLE_ARN: ""
 
     - name: Scan and send
       id: scan
@@ -60,14 +65,16 @@ runs:
         RULES: ${{ inputs.rules }}
         FOLDERS: ${{ inputs.folders }}
         ENVIRONMENT: ${{ inputs.environment }}
+        IMAGES: ${{ inputs.images }}
         MODE: ${{ inputs.mode }}
         EXCEPTIONS: ${{ inputs.exceptions }}
         ANSWER: ${{ inputs.answer }}
         # For the whole scan and its sending; `timeout-minutes` does not exist in the steps of a composite action.
         LIMIT_SECONDS: "1200"
       run: |
-        # Only the program that sends gets the address and the token: what installs the tools does not need them.
-        export -n FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+        # Only the program that sends gets the address and the token, and only that of `ecr` the role: what installs
+        # the tools does not need them.
+        export -n FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN ECR_READ_ROLE_ARN IMAGES
         if [[ ! $MODE =~ ^(send|check|ask)$ || ! $EXCEPTIONS =~ ^(files|api)$ ]]; then
           echo "::error::Unknown mode or exceptions."
           exit 2
@@ -130,14 +137,24 @@ runs:
             install_gitleaks || rm -f "$work/gitleaks"
             arguments+=(--gitleaks "$work/gitleaks")
             ;;
+          ecr)
+            # Without its packages the program still runs, and sends the scan as failed.
+            if install_packages; then python="$work/venv/bin/python"; fi
+            ;;
         esac
 
         # A check of Checkov has the rules on disk: it gets no token, its answer comes from another job.
         if [[ $MODE != check || $TOOL != checkov ]]; then
           export FINDINGS_INGEST_URL ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
         fi
+        # Also in mode `ask`, which installs nothing: the program refuses it.
+        if [[ $TOOL == ecr ]]; then
+          arguments+=("--images=$IMAGES")
+          export ECR_READ_ROLE_ARN
+        fi
         status=0
         timeout --kill-after=30 "$LIMIT_SECONDS" "$python" -I "$ACTION_ROOT/sender/main.py" "${arguments[@]}" || status=$?
+        export -n ECR_READ_ROLE_ARN
         if [[ $MODE == check ]]; then
           if ((status == 124 || status == 137)); then echo "::error::The $TOOL scan did not end in time."; fi
           # 0 and 1 come from the comparison; anything else is not a pass.

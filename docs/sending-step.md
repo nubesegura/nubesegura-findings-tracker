@@ -2,6 +2,7 @@
 
 Contract for a repository that sends its findings, or checks them against the accepted ones. The action of this
 repository (`action.yml`) runs one tool on the checkout of the caller. Pin it by full commit SHA.
+The tool `ecr` instead reports the [scan results of the container images](#container-images-ecr) of the repository.
 
 | `mode` | What it does | Fails the job |
 |---|---|---|
@@ -12,8 +13,8 @@ repository (`action.yml`) runs one tool on the checkout of the caller. Pin it by
 ## What the repository needs
 
 - Its entry in `config/repositories.json`, with these workflow files: `infra-scan.yml` for Checkov and
-  `findings-report.yml` for pip-audit and gitleaks. A tool that the entry does not list is not expected, and the
-  repository then leaves out its job and secret. The entry also names the one `branch` that sends, `main` or `develop`.
+  `findings-report.yml` for pip-audit and gitleaks, and for `ecr` the one that publishes the images. A tool that the
+  entry does not list is not expected, and the repository then leaves out its job and secret. The entry also names the one `branch` that sends, `main` or `develop`.
 - The secret `FINDINGS_INGEST_URL`, the address of the reception, given as `env` of the step that sends or asks.
   It is a secret and never a variable: public logs print variables.
 - For Checkov, the secret `CHECKOV_RULES_READ_TOKEN`. Only the checkout of the rules gets it, not the action.
@@ -134,6 +135,114 @@ both jobs use the same rules. The token is never given to the jobs of pull reque
           folders: templates
           environment: prod
 ```
+
+## Container images (`ecr`)
+
+Once a day, and after each publication, the action asks Amazon ECR (`us-east-2`) to scan the current image, waits and
+sends the result. The current image is the one tagged with the full SHA of the newest commit of the registered branch
+that has one. The scan covers **only operating system packages**, not the libraries of the application. It only sends:
+`check` and `ask` do not exist for `ecr`.
+
+### What it needs besides the above
+
+- `ecr` in the `workflows` of the entry, with the file that publishes the images.
+- A read role of the repository, given by the registry. Its trust also names the workflow (`name:`).
+- Two secrets: `ECR_READ_ROLE_ARN` (the role) and `FINDINGS_INGEST_URL`. Both go as `env`, never as variables.
+- The registered branch as the default branch: GitHub runs `schedule` only there.
+- Image names like `ecr-useast2-<context>-<image>-org`. They are visible in the workflow file and in its log: **never
+  put the name of a client or of a confidential product in them.**
+- Images tagged with the full commit SHA and built with `provenance` and `sbom` off. Otherwise a simple image becomes
+  a list of images, which is not supported yet.
+
+### `.github/workflows/publish-image.yml`
+
+The publication and the daily run are in the same workflow file.
+
+```yaml
+name: publish-image
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # Every job but `report` is left out of the daily run, so that it does not spend minutes.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Your own publication, with its own role: tag "$GITHUB_SHA", `--provenance=false --sbom=false`.
+      - run: echo "publish the images"
+
+  report:
+    needs: publish
+    # Also when the publication is skipped or fails, and only in the registered branch.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: nubesegura/nubesegura-findings-tracker@<full commit SHA>
+        env:
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
+          ECR_READ_ROLE_ARN: ${{ secrets.ECR_READ_ROLE_ARN }}
+        with:
+          tool: ecr
+          images: ecr-useast2-demo-web-org ecr-useast2-demo-worker-org
+```
+
+### Rules
+
+- **One call in each run, with all the images. Never inside a `matrix`.** Only the first report of a run is kept, and
+  an image that it does not name closes its findings as "Image no longer published".
+- The report is a job of its own, never a step of the job that publishes, and it has no `environment:`.
+- Keep the `if:` of the registered branch, also with `!cancelled()`.
+- No `pull_request_target`, `workflow_run` or `secrets: inherit`.
+- Pin the action by full commit SHA.
+- No other workflow file of the registered branch may have the same `name:` as this one: the role trusts the name.
+- One image that ECR can never scan stops the updates of **all** the images of the repository.
+- One report has at most 20 images and 10,000 findings. Over either, it is a failed scan (`too_large`).
+
+### When it fails
+
+The job stays green. The log says that the report was received, or that the scan failed and its reason; the portal
+changes no finding. An image without a result is never sent as "no findings".
+
+| Missing | Result |
+|---|---|
+| The role, or AWS denies it | Failed scan, `registry_unreadable` |
+| The list of images | Failed scan, `tool_error` |
+| The packages of the reader (installation) | Failed scan, `setup_failed` |
+| `FINDINGS_INGEST_URL` or `id-token: write` | Nothing is sent: one warning. ECR is not asked to scan |
+
+### Retiring images
+
+To retire one of several images, take its name out of `images`: its findings close with the next good scan.
+
+The **last** image needs these steps, in this order:
+
+1. Add `ecr` to `allow_empty` in the entry of the repository, and wait until the portal has it.
+2. Send once with `images: none`. Its findings close. Without step 1, it is a failed scan.
+3. Remove the `report` job, `ecr` from the entry and the role in the registry.
+
+If step 3 goes before step 2, the findings stay open. Only the exact text `none` retires: an empty or missing `images`,
+or `none` next to a name, is always a failed scan.
 
 ## Checking a scan
 
@@ -301,11 +410,12 @@ again. A secret is named by its commit, so after a squash merge it is marked aga
 
 | Input | Default | Meaning |
 |---|---|---|
-| `tool` | required | `checkov`, `pip-audit` or `gitleaks` |
+| `tool` | required | `checkov`, `pip-audit`, `gitleaks` or `ecr` |
 | `repository` | `.` | Folder of the checkout that is scanned |
 | `rules` | empty | Checkov: checkout of the rules repository |
 | `folders` | `templates` | Checkov: folders of templates, separated by spaces |
 | `environment` | `prod` | Checkov: rule set |
+| `images` | empty | `ecr`: all the image names, separated by spaces, or exactly `none` |
 | `mode` | `send` | `send`, `check` or `ask` |
 | `exceptions` | `files` | `api`: `send` ignores the exclusion files and sends everything |
 | `answer` | empty | Checkov with `check`: the output `exceptions` of the job that asked |
@@ -319,8 +429,9 @@ With `mode: ask` the output `exceptions` has the exceptions of one tool.
 - With `send` or `ask`, a scan, a sending or a question that goes wrong does not fail the step. If Python cannot be set
   up, the step fails and nothing is sent; `continue-on-error` of the sending job keeps the workflow green.
 - Inside the script of the action, only the program that sends or asks gets the address and the token, not what installs
-  the tools, and a check of Checkov does not get them at all. The step that sets up Python can still request a token, as
-  any step of the job.
+  the tools, and a check of Checkov does not get them at all. The role of `ecr` goes the same way: only its program gets
+  it. The step that sets up Python can still request a token, as any step of the job, and a program of the same job
+  could look for these values, so this is only a partial defence.
 - A tool that cannot be installed, has a wrong checksum or hash, fails or runs out of time gives a **failed scan**,
   which changes no finding. The packages are installed with hashes (`sender/locks/`), gitleaks by checksum
   (`sender/tools.json`), and Checkov must be the version that the `requirements.txt` of the rules fixes.
