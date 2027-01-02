@@ -9,6 +9,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
@@ -29,6 +30,7 @@ class Tool(StrEnum):
     CHECKOV = "checkov"
     PIP_AUDIT = "pip-audit"
     GITLEAKS = "gitleaks"
+    ECR = "ecr"
 
 
 class Severity(StrEnum):
@@ -36,6 +38,7 @@ class Severity(StrEnum):
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
+    INFORMATIONAL = "informational"
 
 
 class FailureReason(StrEnum):
@@ -47,6 +50,14 @@ class FailureReason(StrEnum):
     SETUP_FAILED = "setup_failed"
     FILE_NOT_AUDITED = "file_not_audited"
     VALUE_UNREADABLE = "value_unreadable"
+    # Found by the reading step of the images.
+    NO_IMAGE = "no_image"
+    SCAN_FAILED = "scan_failed"
+    IMAGE_NOT_SUPPORTED = "image_not_supported"
+    INCOMPLETE_RESULT = "incomplete_result"
+    REGISTRY_UNREADABLE = "registry_unreadable"
+    # Found by the reading step or by the portal.
+    OLD_RESULT = "old_result"
     # Found by the sending step or by the portal.
     EMPTY_SCOPE = "empty_scope"
     TOO_LARGE = "too_large"
@@ -218,7 +229,55 @@ class Record:
                 yield from shape.texts(value[name], _child(path, name))
 
 
-type Shape = Text | Number | Choice | ListOf | Record
+@dataclass(frozen=True)
+class Nullable:
+    """A field that is there and can be null."""
+
+    item: Text | Choice
+
+    def check(self, value: object, path: str) -> None:
+        if value is not None:
+            self.item.check(value, path)
+
+    def schema(self) -> dict[str, Any]:
+        return {"anyOf": [self.item.schema(), {"type": "null"}]}
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        if value is not None:
+            yield from self.item.texts(value, path)
+
+
+# A date and time in UTC, without anything after it.
+_UTC_TIME = (
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(\.[0-9]{1,6})?(Z|\+00:00)(?![\s\S])"
+)
+
+
+@dataclass(frozen=True)
+class UtcTime:
+    def check(self, value: object, path: str) -> None:
+        if not (isinstance(value, str) and re.search(_UTC_TIME, value)):
+            raise ShapeError(path)
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            raise ShapeError(path) from None
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "string", "pattern": _UTC_TIME}
+
+    def paths(self, path: str) -> Iterator[str]:
+        yield path
+
+    def texts(self, value: Any, path: str) -> Iterator[tuple[str, Kind, str]]:
+        yield from ()
+
+
+type Shape = Text | Number | Choice | ListOf | Record | Nullable | UtcTime
 
 # The elements that each list of a report may have (the published schema shows them). The body has its own limit too.
 MAX_FINDINGS = 10_000
@@ -230,6 +289,14 @@ MAX_RULES = 2_000
 MAX_EXCLUSIONS = 10_000
 # Aliases and fixed versions of one vulnerability.
 MAX_PER_VULNERABILITY = 100
+# Images of one repository, and installed versions of one package in an image.
+MAX_IMAGES = 20
+MAX_IMAGE_VERSIONS = 20
+# The only version of the tool of the images: the registry gives none.
+IMAGE_TOOL_VERSION = "basic-1"
+# How old the result of a scan of an image may be when it arrives, and how far ahead of the clock of the portal.
+MAX_IMAGE_SCAN_AGE = timedelta(hours=49)
+MAX_IMAGE_SCAN_AHEAD = timedelta(minutes=10)
 
 # A normalized distribution name (`identity.package_name`). Anything else can be a line of a requirements file.
 NOT_A_PACKAGE_NAME = r"[^a-z0-9-]|^-|-$|--"
@@ -241,6 +308,16 @@ _NAME = Text()
 _PACKAGE = Text(max_length=256, forbidden=NOT_A_PACKAGE_NAME)
 _LINE = Number()
 _SCC_RULE = Text(max_length=256, forbidden=rf"^(?!SC-)|{_CONTROL}")
+# The name of the registry pattern, without the address; twelve digits in a row could be an account.
+_IMAGE = Text(
+    max_length=256,
+    forbidden=rf"^(?!ecr-useast2-[a-z0-9]+(-[a-z0-9]+)+-org(?![\s\S]))|[0-9]{{12}}|{_CONTROL}",
+)
+_DIGEST = Text(max_length=71, min_length=71, forbidden=rf"^(?!sha256:[0-9a-f]{{64}})|{_CONTROL}")
+# Visible ASCII without spaces: no control, hidden or right-to-left character.
+_VISIBLE = Text(max_length=256, forbidden=r"[^!-~]")
+# The severities that a Checkov report may give to a rule, one by one: the list of the portal has more.
+_RULE_SEVERITIES = ("critical", "high", "medium", "low")
 
 
 def _ok(tool: Tool, fields: Mapping[str, Shape]) -> Record:
@@ -274,9 +351,7 @@ SHAPES: Mapping[str, Record] = {
                 ),
                 MAX_FINDINGS,
             ),
-            "severities": ListOf(
-                Record({"check_id": _SCC_RULE, "severity": Choice(tuple(s.value for s in Severity))}), MAX_RULES
-            ),
+            "severities": ListOf(Record({"check_id": _SCC_RULE, "severity": Choice(_RULE_SEVERITIES)}), MAX_RULES),
             "not_evaluated": ListOf(Record({"check_id": _ID, "file_path": _PATH, "resource": _NAME}), MAX_FINDINGS),
             "not_scanned": ListOf(_PATH, MAX_FILES),
         },
@@ -325,6 +400,31 @@ SHAPES: Mapping[str, Record] = {
             ),
         },
     ),
+    "EcrReport": _ok(
+        Tool.ECR,
+        {
+            "tool_version": Choice((IMAGE_TOOL_VERSION,)),
+            "images": ListOf(
+                Record(
+                    {"name": _IMAGE, "commit": _COMMIT, "digest": _DIGEST, "scanned_at": UtcTime(), "total": Number()}
+                ),
+                MAX_IMAGES,
+            ),
+            "findings": ListOf(
+                Record(
+                    {
+                        "image": _IMAGE,
+                        "package": Nullable(_VISIBLE),
+                        "id": _VISIBLE,
+                        "severity": Nullable(Choice(tuple(s.value for s in Severity))),
+                        "versions": ListOf(_VISIBLE, MAX_IMAGE_VERSIONS),
+                        "rows": Number(minimum=1),
+                    }
+                ),
+                MAX_FINDINGS,
+            ),
+        },
+    ),
     "FailedReport": Record(
         {
             "schema_version": Choice((SCHEMA_VERSION,)),
@@ -336,7 +436,12 @@ SHAPES: Mapping[str, Record] = {
         optional=frozenset({"tool_version"}),
     ),
 }
-_OK_SHAPES = {Tool.CHECKOV: "CheckovReport", Tool.PIP_AUDIT: "PipAuditReport", Tool.GITLEAKS: "GitleaksReport"}
+_OK_SHAPES = {
+    Tool.CHECKOV: "CheckovReport",
+    Tool.PIP_AUDIT: "PipAuditReport",
+    Tool.GITLEAKS: "GitleaksReport",
+    Tool.ECR: "EcrReport",
+}
 FIELD_PATHS = frozenset(path for shape in SHAPES.values() for path in shape.paths("$"))
 
 
@@ -441,15 +546,41 @@ class GitleaksReport(TypedDict):
     exclusions: list[GitleaksExclusion]
 
 
+class EcrImage(TypedDict):
+    name: str
+    commit: str
+    digest: str
+    scanned_at: str
+    total: int
+
+
+class EcrFinding(TypedDict):
+    image: str
+    package: str | None
+    id: str
+    severity: Literal["critical", "high", "medium", "low", "informational"] | None
+    versions: list[str]
+    rows: int
+
+
+class EcrReport(TypedDict):
+    schema_version: int
+    tool: Literal["ecr"]
+    tool_version: Literal["basic-1"]
+    result: Literal["ok"]
+    images: list[EcrImage]
+    findings: list[EcrFinding]
+
+
 class FailedReport(TypedDict):
     schema_version: int
-    tool: Literal["checkov", "pip-audit", "gitleaks"]
+    tool: Literal["checkov", "pip-audit", "gitleaks", "ecr"]
     tool_version: NotRequired[str]
     result: Literal["failed"]
     reason: str
 
 
-type Report = CheckovReport | PipAuditReport | GitleaksReport | FailedReport
+type Report = CheckovReport | PipAuditReport | GitleaksReport | EcrReport | FailedReport
 
 
 def _refuse_constant(_: str) -> None:
@@ -493,7 +624,41 @@ def parse_report(data: bytes, tool: Tool) -> Report:
         shape.check(loaded, "$")
     except ShapeError as error:
         raise ReportError(FailureReason.BAD_SCHEMA, error.path) from None
-    return cast("Report", loaded)
+    parsed = cast("Report", loaded)
+    if parsed["result"] == "ok" and parsed["tool"] == "ecr":
+        _check_images(parsed)
+    return parsed
+
+
+def _check_images(report: EcrReport) -> None:
+    """What the shape cannot say: nothing is repeated, each finding names a listed image and no row is lost."""
+    rows = {image["name"]: 0 for image in report["images"]}
+    if len(rows) != len(report["images"]):
+        raise ReportError(FailureReason.BAD_SCHEMA, "images[].name")
+    seen: set[tuple[str, str, str]] = set()
+    for finding in report["findings"]:
+        if finding["image"] not in rows:
+            raise ReportError(FailureReason.BAD_SCHEMA, "findings[].image")
+        key = (finding["image"], finding["package"] or "", finding["id"])
+        if key in seen:
+            raise ReportError(FailureReason.BAD_SCHEMA, "findings[]")
+        seen.add(key)
+        rows[finding["image"]] += finding["rows"]
+    if any(rows[image["name"]] != image["total"] for image in report["images"]):
+        raise ReportError(FailureReason.BAD_SCHEMA, "images[].total")
+
+
+def check_scan_times(report: Report, now: datetime) -> None:
+    """The age of the scans of the images, when a report arrives. Only the reception checks it: a stored report is
+    read again for up to a year."""
+    if report["result"] == "failed" or report["tool"] != "ecr":
+        return
+    for image in report["images"]:
+        age = now - datetime.fromisoformat(image["scanned_at"])
+        if age > MAX_IMAGE_SCAN_AGE:
+            raise ReportError(FailureReason.OLD_RESULT, "images[].scanned_at")
+        if -age > MAX_IMAGE_SCAN_AHEAD:
+            raise ReportError(FailureReason.BAD_SCHEMA, "images[].scanned_at")
 
 
 def failed_mark(tool: Tool, reason: FailureReason) -> bytes:
@@ -516,6 +681,8 @@ def is_empty_scope(report: Report, allow_empty: frozenset[Tool]) -> bool:
         return not (report["targets"]["commits"] and report["targets"]["files"])
     if Tool(report["tool"]) in allow_empty:
         return False
+    if report["tool"] == "ecr":
+        return not report["images"]
     if report["tool"] == "pip-audit":
         return not report["targets"] or not all(target["packages"] for target in report["targets"])
     folders = report["targets"]

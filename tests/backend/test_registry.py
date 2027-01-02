@@ -41,7 +41,8 @@ def test_the_committed_list_has_the_pilots_and_no_test_sender() -> None:
     ]
     assert [(r.branch, r.epoch) for r in registry.repositories] == [("main", 1)] * 4
     tools = [set(r.workflows) for r in registry.repositories]
-    assert tools == [set(Tool), {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}, set(Tool)]
+    code = {Tool.CHECKOV, Tool.PIP_AUDIT, Tool.GITLEAKS}
+    assert tools == [code, {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}, code]
     # The removed test sender is refused.
     assert registry.find(registry.repository_owner_id, 1509550041, date(2026, 12, 1)) is None
 

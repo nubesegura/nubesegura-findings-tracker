@@ -28,7 +28,8 @@
         "type": "revoked",
         "until": null
       },
-      "days_left": 30
+      "days_left": 30,
+      "image": null
     }
   ],
   "next": null

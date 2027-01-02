@@ -5,7 +5,7 @@ from findings_tracker.domain.severity import highest, of_rules, of_vulnerability
 
 
 def test_no_severity_goes_last() -> None:
-    assert [rank(severity) for severity in (*Severity, None)] == [1, 2, 3, 4, 5]
+    assert [rank(severity) for severity in (*Severity, None)] == [1, 2, 3, 4, 45, 5]
 
 
 @pytest.mark.parametrize("order", [("low", "critical"), ("critical", "low")])

@@ -1,0 +1,53 @@
+{
+  "finding_id": "00000000000000000000000000000008",
+  "repository_id": 900001,
+  "repository": "demo-shop",
+  "tool": "ecr",
+  "rule": "CVE-2099-0008",
+  "rule_name": null,
+  "severity": "medium",
+  "state": "solved",
+  "file": null,
+  "line": null,
+  "resource": null,
+  "package": "sampletls",
+  "versions": [
+    "1.0"
+  ],
+  "fix_versions": [],
+  "check_status": null,
+  "days_open": 13,
+  "overdue": false,
+  "opened_at": "2030-01-05T07:25:00+00:00",
+  "open_since": "2030-01-05T07:25:00+00:00",
+  "solved_at": "2030-01-18T07:25:00+00:00",
+  "cover": null,
+  "days_left": null,
+  "image": "ecr-useast2-demo-shop-api-org",
+  "identifiers": [],
+  "opened_commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "solved_commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "last_seen": "2030-01-07T07:25:00+00:00",
+  "image_commit": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6",
+  "image_digest": "sha256:3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+  "image_scanned_at": "2030-01-07T07:20:00+00:00",
+  "history": [
+    {
+      "type": "opened",
+      "at": "2030-01-05T07:25:00+00:00",
+      "commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "tool_version": "basic-1",
+      "until": null,
+      "cause": null
+    },
+    {
+      "type": "solved",
+      "at": "2030-01-18T07:25:00+00:00",
+      "commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "tool_version": "basic-1",
+      "until": null,
+      "cause": null
+    }
+  ],
+  "count": null
+}

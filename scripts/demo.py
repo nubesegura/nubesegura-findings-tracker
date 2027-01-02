@@ -49,11 +49,11 @@ GONE = "No longer reported"
 STATUS_LABELS = {Status.OPEN: "Open", Status.REOPENED: "Reopened", Status.SOLVED: GONE}
 # For each step: title, sample, open and reopened findings, no longer reported ones, state of the followed finding.
 STORY = (
-    ("A finding appears", "appeared", 6, 0, "Open"),
-    ("The next scan still finds it", "kept", 6, 0, "Open"),
-    ("The tools stop reporting some findings", "solved", 3, 3, GONE),
-    ("They come back", "reopened", 6, 0, "Reopened"),
-    ("Every scan fails: nothing is closed", "failed", 6, 0, "Reopened"),
+    ("A finding appears", "appeared", 8, 0, "Open"),
+    ("The next scan still finds it", "kept", 8, 0, "Open"),
+    ("The tools stop reporting some findings", "solved", 4, 4, GONE),
+    ("They come back", "reopened", 8, 0, "Reopened"),
+    ("Every scan fails: nothing is closed", "failed", 8, 0, "Reopened"),
 )
 
 
@@ -86,7 +86,18 @@ def _create_cloud() -> tuple[Any, Any]:
     return s3, table
 
 
-def _request(tool: Tool, sample: str, run: int) -> dict[str, Any]:
+def _sample(tool: Tool, sample: str, now: datetime) -> bytes:
+    """A sample of `samples/`; the scans of its images, when it lists any, are made those of a moment ago."""
+    data = (ROOT / f"samples/{tool}/{sample}.json").read_bytes()
+    report = json.loads(data)
+    if "images" not in report:
+        return data
+    for image in report["images"]:
+        image["scanned_at"] = (now - timedelta(minutes=5)).isoformat()
+    return json.dumps(report).encode()
+
+
+def _request(tool: Tool, sample: str, run: int, now: datetime) -> dict[str, Any]:
     claims = {
         "aud": AUDIENCE,
         "repository_owner_id": str(OWNER_ID),
@@ -100,7 +111,7 @@ def _request(tool: Tool, sample: str, run: int) -> dict[str, Any]:
         "run_number": str(run),
         "run_attempt": "1",
     }
-    body = gzip.compress((ROOT / f"samples/{tool}/{sample}.json").read_bytes())
+    body = gzip.compress(_sample(tool, sample, now))
     return {
         "requestContext": {"authorizer": {"jwt": {"claims": claims}}},
         "queryStringParameters": {"tool": tool.value},
@@ -155,10 +166,10 @@ def run_story(folder: Path) -> bool:
         answers = []
         with contextlib.redirect_stdout(logs):
             for tool in Tool:
-                answers.append(ingest(_request(tool, sample, run))["statusCode"])
+                answers.append(ingest(_request(tool, sample, run, now))["statusCode"])
                 key = report_key(f"T{TEST_ID}", tool, ScanOrder(1, run, 1))
                 process({"Records": [{"s3": {"object": {"key": key}}}]})
-        print(f"  Sent the '{sample}' samples of the 3 tools: answers {answers}")
+        print(f"  Sent the '{sample}' samples of the {len(Tool)} tools: answers {answers}")
         status = status_of(followed_repository, history.records(), now)
         streams = [Stream(followed_repository.stream_key, tool) for tool in Tool]
         findings = [item.finding for stream in streams for item in history.read(stream).findings]

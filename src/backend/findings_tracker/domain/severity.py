@@ -5,13 +5,20 @@ from collections.abc import Iterable, Mapping
 from findings_tracker.domain.report import RuleSeverity, Severity
 
 GITLEAKS_SEVERITY = Severity.CRITICAL
-# Most severe first: the order of the members of `Severity`.
-_RANK: Mapping[Severity, int] = {severity: rank for rank, severity in enumerate(Severity, start=1)}
-NO_SEVERITY_RANK = len(_RANK) + 1
+# Most severe first. The sort key of a finding has it as text: "45" goes between "4" and "5" there, so that nothing
+# stored has to be written again.
+_RANK: Mapping[Severity, int] = {
+    Severity.CRITICAL: 1,
+    Severity.HIGH: 2,
+    Severity.MEDIUM: 3,
+    Severity.LOW: 4,
+    Severity.INFORMATIONAL: 45,
+}
+NO_SEVERITY_RANK = 5
 
 
 def rank(severity: Severity | None) -> int:
-    """1 for critical to 5 for "No severity", which goes last (A14)."""
+    """1 for critical to 4 for low, 45 for informational and 5 for "No severity", which goes last as text (A14)."""
     return NO_SEVERITY_RANK if severity is None else _RANK[severity]
 
 

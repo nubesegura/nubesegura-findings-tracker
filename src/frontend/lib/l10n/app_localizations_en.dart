@@ -1324,4 +1324,91 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorLogicalId => 'Use only letters and numbers.';
+
+  @override
+  String get ecrNoImage => 'no image found';
+
+  @override
+  String get ecrTimeout => 'the scan did not finish in time';
+
+  @override
+  String get ecrScanFailed => 'ECR could not scan this image';
+
+  @override
+  String get ecrImageNotSupported => 'ECR does not support this image';
+
+  @override
+  String get ecrOldResult => 'the last result is more than 48 hours old';
+
+  @override
+  String get ecrIncompleteResult => 'the result is not complete';
+
+  @override
+  String get ecrTooLarge => 'there are too many findings or images';
+
+  @override
+  String get ecrRegistryUnreadable => 'the registry could not be read';
+
+  @override
+  String get imageCoverage =>
+      'This scan covers only operating system packages. It does not check the libraries of the application.';
+
+  @override
+  String get packageNotGiven => 'Package not given';
+
+  @override
+  String get image => 'Image';
+
+  @override
+  String get fixedVersion => 'Fixed version';
+
+  @override
+  String get architectures => 'Architectures';
+
+  @override
+  String get notGivenByScan => 'Not given by this scan';
+
+  @override
+  String get imageCommit => 'Image commit';
+
+  @override
+  String get digest => 'Digest';
+
+  @override
+  String get scannedByEcr => 'Scanned by ECR';
+
+  @override
+  String get viewCve => 'View CVE';
+
+  @override
+  String get viewCveNewTab => 'View CVE, opens in a new tab';
+
+  @override
+  String get noImageExceptions => 'Exceptions are not available for images';
+
+  @override
+  String get imageNotReportedExplanation =>
+      'The scan of the current image does not have it. It may have been corrected, or its source may have withdrawn it.';
+
+  @override
+  String get imageRetired => 'Image no longer published';
+
+  @override
+  String get imageRetiredExplanation =>
+      'The portal does not know if it is still running somewhere.';
+
+  @override
+  String scanFailedReason(String reason) {
+    return 'Scan failed: $reason';
+  }
+
+  @override
+  String oldImageScan(String date) {
+    return 'Last successful scan: $date. It is more than 48 hours old.';
+  }
+
+  @override
+  String runAtCommit(String sha) {
+    return 'run at commit $sha';
+  }
 }

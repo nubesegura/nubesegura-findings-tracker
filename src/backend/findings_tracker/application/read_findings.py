@@ -21,8 +21,8 @@ from findings_tracker.domain.exception_record import (
     RecordType,
     cover_events,
 )
-from findings_tracker.domain.history import Event, EventType, Finding, ScanRecord, Status
-from findings_tracker.domain.identity import PipAuditIdentity
+from findings_tracker.domain.history import Event, EventType, Finding, Image, ScanRecord, Status
+from findings_tracker.domain.identity import EcrIdentity, PipAuditIdentity
 from findings_tracker.domain.registry import Registry, Repository
 from findings_tracker.domain.report import Severity, Tool
 
@@ -140,6 +140,8 @@ class FindingDetail:
     events: Sequence[Event | CoverEvent]
     # The results that a mark of it would cover, itself included; `None` once solved.
     count: int | None = None
+    # Of a finding of an image: the one of the last scan while open, the last that had it once solved.
+    image: Image | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +240,7 @@ class ReadFindings:
             finding.last_seen or max(success, finding.open_since),
             sorted(events, key=lambda event: event.at),
             _results(finding, findings) if finding.is_open else None,
+            _image_of(finding, record.state.images),
         )
 
     def _named(
@@ -338,6 +341,15 @@ def _results(finding: Finding, findings: Sequence[Finding]) -> int:
     if isinstance(finding.identity, PipAuditIdentity):
         return 1
     return len(coverage.results_at(finding.identity, [each.identity for each in findings]))
+
+
+def _image_of(finding: Finding, images: Sequence[Image]) -> Image | None:
+    identity = finding.identity
+    if not isinstance(identity, EcrIdentity):
+        return None
+    if not finding.is_open:
+        return finding.solved_image
+    return next((image for image in images if image.name == identity.image), None)
 
 
 def _open_periods(finding: Finding, events: Sequence[Event], now: datetime) -> list[tuple[datetime, datetime]]:

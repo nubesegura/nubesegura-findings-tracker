@@ -1,0 +1,39 @@
+{
+  "repositories": [
+    {
+      "repository_id": 900002,
+      "repository": "demo-batch",
+      "branch": "main",
+      "tools": []
+    },
+    {
+      "repository_id": 900003,
+      "repository": "demo-ledger",
+      "branch": "main",
+      "tools": []
+    },
+    {
+      "repository_id": 900004,
+      "repository": "demo-portal",
+      "branch": "main",
+      "tools": []
+    },
+    {
+      "repository_id": 900001,
+      "repository": "demo-shop",
+      "branch": "main",
+      "tools": [
+        "pip-audit"
+      ]
+    },
+    {
+      "repository_id": 900005,
+      "repository": "demo-tools",
+      "branch": "main",
+      "tools": [
+        "gitleaks"
+      ]
+    }
+  ],
+  "checkov_rules": []
+}

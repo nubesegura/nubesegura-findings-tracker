@@ -29,13 +29,14 @@ enum ToolState {
 enum Tool {
   checkov('checkov', 'Checkov'),
   gitleaks('gitleaks', 'gitleaks'),
-  pipAudit('pip-audit', 'pip-audit');
+  pipAudit('pip-audit', 'pip-audit'),
+  ecr('ecr', 'ECR image scan');
 
   const Tool(this.wire, this.label);
 
   final String wire;
 
-  /// The name of the product: the same in every language.
+  /// The name of the tool: the same in every language.
   final String label;
 }
 
@@ -44,6 +45,7 @@ enum Severity {
   high('high'),
   medium('medium'),
   low('low'),
+  informational('informational'),
   noSeverity('no_severity');
 
   const Severity(this.wire);
@@ -100,7 +102,11 @@ class RepositoryStatus {
         state: one(RepositoryState.values, state, (v) => v.wire),
         open: <Severity, int>{
           for (final Severity severity in Severity.values)
-            severity: count(open[severity.wire]),
+            // A server without images does not send this one.
+            severity: count(
+              open[severity.wire] ??
+                  (severity == Severity.informational ? 0 : null),
+            ),
         },
         tools: tools.map(ToolStatus.fromJson).toList(),
       );
@@ -130,6 +136,8 @@ class ToolStatus {
     required this.state,
     required this.lastScanAt,
     required this.oldByDays,
+    this.reason,
+    this.oldSince,
   });
 
   factory ToolStatus.fromJson(Object? json) {
@@ -153,6 +161,11 @@ class ToolStatus {
         state: parsed,
         lastScanAt: at,
         oldByDays: oldByDays,
+        reason: optionalText(json['reason']),
+        oldSince: switch (optionalText(json['old_since'])) {
+          null => null,
+          final String since => utcDate(since),
+        },
       );
     }
     throw const FormatException('invalid tool');
@@ -164,4 +177,10 @@ class ToolStatus {
 
   /// Days since the last scan, only when the server warns about them.
   final int? oldByDays;
+
+  /// Why the last scan of the images failed; null when not said.
+  final String? reason;
+
+  /// The oldest scan of the images, only when the server warns about its age.
+  final DateTime? oldSince;
 }

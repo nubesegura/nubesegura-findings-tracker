@@ -24,7 +24,8 @@
       "open_since": "2030-01-11T08:00:00+00:00",
       "solved_at": null,
       "cover": null,
-      "days_left": -3
+      "days_left": -3,
+      "image": null
     }
   ],
   "next": null

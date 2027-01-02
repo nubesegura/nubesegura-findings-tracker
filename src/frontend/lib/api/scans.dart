@@ -49,6 +49,7 @@ class Scan {
     required this.failed,
     required this.report,
     required this.findingsCount,
+    this.reason,
   });
 
   factory Scan.fromJson(Object? json) {
@@ -77,6 +78,7 @@ class Scan {
         failed: outcome == 'failed',
         report: one(ReportAvailability.values, report, (v) => v.wire),
         findingsCount: findings == null ? null : count(findings),
+        reason: optionalText(json['reason']),
       );
     }
     throw const FormatException('invalid scan');
@@ -95,6 +97,9 @@ class Scan {
 
   /// Null when the server does not know it.
   final int? findingsCount;
+
+  /// Why a scan failed; null when it did not, or not said.
+  final String? reason;
 
   /// What tells one scan from another.
   String get key => '$repositoryId/${tool.wire}/$run';

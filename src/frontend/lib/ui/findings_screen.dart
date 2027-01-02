@@ -218,16 +218,33 @@ class _FindingsScreenState extends State<FindingsScreen> {
           Loading<RepositoriesState>() => null,
         };
     final String? warning = shown == null ? null : failureMessage(l10n, shown);
+    final bool images = _filter.value.tool == Tool.ecr;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // In a short window with large text the warning scrolls.
-          if (warning != null)
+          // In a short window with large text the lines above the list scroll.
+          if (warning != null || images)
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
               child: SingleChildScrollView(
-                child: RetryLine(warning, onRetry: _refreshOrRetry),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (warning != null)
+                      RetryLine(warning, onRetry: _refreshOrRetry),
+                    if (images)
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact(context)
+                              ? AppSpacing.md
+                              : AppSpacing.lg,
+                          vertical: AppSpacing.sm,
+                        ),
+                        child: Text(l10n.imageCoverage),
+                      ),
+                  ],
+                ),
               ),
             ),
           Expanded(child: child),
@@ -363,9 +380,14 @@ class _Row extends StatelessWidget {
     // Texts of a report: plain, and cut here; the detail has them complete.
     Widget line(String text) =>
         Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final String? image = finding.image;
     final List<Widget> subject = <Widget>[
       line(finding.rule),
-      line(finding.packageVersions ?? finding.file),
+      line(
+        finding.packageVersions ??
+            (finding.tool == Tool.ecr ? l10n.packageNotGiven : finding.file),
+      ),
+      if (image != null) line(image),
       if (named)
         line(
           finding.repository ??

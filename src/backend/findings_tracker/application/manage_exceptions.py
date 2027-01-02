@@ -26,7 +26,7 @@ from findings_tracker.domain.coverage import (
 )
 from findings_tracker.domain.exception_record import Action, ExceptionRecord, RecordState, RecordType, Revision
 from findings_tracker.domain.hook_exceptions import HookRecord
-from findings_tracker.domain.identity import CheckovIdentity, GitleaksIdentity, Identity, PipAuditIdentity
+from findings_tracker.domain.identity import CheckovIdentity, EcrIdentity, GitleaksIdentity, Identity, PipAuditIdentity
 from findings_tracker.domain.registration import InvalidRegistrationError, MarkRequest, Registration, creator_of
 from findings_tracker.domain.registry import Registry, Repository
 
@@ -312,6 +312,9 @@ class ManageExceptions:
                 raise InvalidRegistrationError({"repository_id": "not_in_catalog"})
             repository, identity = found, asked.scanned.identity
             identities = [identity] * asked.scanned.count
+        # Nothing of an image can be marked (5.5).
+        if isinstance(identity, EcrIdentity):
+            raise InvalidRegistrationError({"mark": "format"})
         self._allowed(asked, identity)
         covered = coverage.covering(
             [record.entry for record in present.records],
@@ -502,7 +505,7 @@ class ManageExceptions:
         return shown_exception(record, self._by_id, self._private_names, assessed, present.now)
 
 
-def _mark_of(identity: Identity, count: int) -> Match:
+def _mark_of(identity: CheckovIdentity | PipAuditIdentity | GitleaksIdentity, count: int) -> Match:
     match identity:
         case CheckovIdentity():
             return CheckovMark(identity.rule, identity.file, identity.resource, count)

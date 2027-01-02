@@ -4,14 +4,16 @@ comes as a parameter."""
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
-from findings_tracker.domain.history import Outcome, ScanRecord
+from findings_tracker.domain.history import Image, Outcome, ScanRecord
 from findings_tracker.domain.report import Severity, Tool
 
 # A scan older than this many whole days gets a warning (3.4).
 WARNING_AGE_DAYS = 30
+# The images are scanned every day: their warning counts hours, from the oldest scan of the registry.
+IMAGE_WARNING_AGE = timedelta(hours=48)
 
 
 class RepositoryState(StrEnum):
@@ -38,6 +40,8 @@ class ToolHistory:
     last_scan: ScanRecord | None = None
     last_success_at: datetime | None = None
     open_by_severity: Mapping[Severity | None, int] = field(default_factory=dict)
+    # Of the last successful scan of the images.
+    images: tuple[Image, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,8 @@ class ToolStatus:
     last_success_at: datetime | None
     # Whole days (UTC) since the last scan, only when they are more than the limit.
     old_by_days: int | None
+    # Only of the images: since when their result is from, when that is more than the limit.
+    old_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,11 @@ def _tool_status(tool: Tool, history: ToolHistory, now: datetime) -> ToolStatus:
     if scan is None:
         return ToolStatus(tool, ToolState.NOT_SCANNED, None, None, None)
     state = ToolState.FAILED if scan.outcome is Outcome.FAILED else ToolState.FINISHED
+    if tool is Tool.ECR:
+        # Without images, from the reception of the last successful scan.
+        since = min((image.scanned_at for image in history.images), default=history.last_success_at)
+        old_since = since if since and now - since > IMAGE_WARNING_AGE else None
+        return ToolStatus(tool, state, scan, history.last_success_at, None, old_since)
     age = (now.date() - scan.at.date()).days
     return ToolStatus(tool, state, scan, history.last_success_at, age if age > WARNING_AGE_DAYS else None)
 

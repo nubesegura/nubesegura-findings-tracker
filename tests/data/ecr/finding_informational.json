@@ -1,0 +1,43 @@
+{
+  "finding_id": "00000000000000000000000000000006",
+  "repository_id": 900001,
+  "repository": "demo-shop",
+  "tool": "ecr",
+  "rule": "CVE-2099-0003-demo",
+  "rule_name": null,
+  "severity": "informational",
+  "state": "open",
+  "file": null,
+  "line": null,
+  "resource": null,
+  "package": null,
+  "versions": [],
+  "fix_versions": [],
+  "check_status": null,
+  "days_open": 1,
+  "overdue": false,
+  "opened_at": "2030-01-20T07:25:00+00:00",
+  "open_since": "2030-01-20T07:25:00+00:00",
+  "solved_at": null,
+  "cover": null,
+  "days_left": null,
+  "image": "ecr-useast2-demo-shop-api-org",
+  "identifiers": [],
+  "opened_commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "solved_commit": null,
+  "last_seen": "2030-01-21T07:25:00+00:00",
+  "image_commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "image_digest": "sha256:0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+  "image_scanned_at": "2030-01-21T07:20:00+00:00",
+  "history": [
+    {
+      "type": "opened",
+      "at": "2030-01-20T07:25:00+00:00",
+      "commit": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "tool_version": "basic-1",
+      "until": null,
+      "cause": null
+    }
+  ],
+  "count": 1
+}

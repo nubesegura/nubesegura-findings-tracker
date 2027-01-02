@@ -23,6 +23,7 @@ from sender.evidence import ScanFailed
 from tests.backend.test_history import Stream
 
 from findings_tracker.domain.history import Status
+from findings_tracker.domain.identity import GitleaksIdentity
 from findings_tracker.domain.report import FailureReason, Tool, parse_report
 
 GITLEAKS = os.environ.get("GITLEAKS_BIN") or shutil.which("gitleaks") or ""
@@ -429,7 +430,8 @@ def test_rows_of_a_file_name_and_repeated_rows_do_not_stop_the_scan(repo: Reposi
     assert all(finding.is_open for finding in stream.findings.values())
     repo.exclude((one, "certificate-of-the-service.p12", "pkcs12-file", 0))
     stream.scan(repo.scan())
-    assert [f.identity.file for f in stream.findings.values() if not f.is_open] == ["certificate-of-the-service.p12"]
+    closed = [f.identity for f in stream.findings.values() if not f.is_open]
+    assert [each.file for each in closed if isinstance(each, GitleaksIdentity)] == ["certificate-of-the-service.p12"]
 
 
 def test_a_value_with_other_letters_in_the_name_of_a_file_is_not_sent(repo: Repository) -> None:

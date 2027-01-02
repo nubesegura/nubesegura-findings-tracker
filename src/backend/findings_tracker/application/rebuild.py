@@ -102,6 +102,7 @@ class _KeepingIdentifiers:
 
     def write(self, stream: Stream, read: StreamRecord, update: Update) -> None:
         source = [item.finding for item in self._source.read(stream).findings]
+        copies = {(each.finding_id, each.solved_at): each.solved_image for each in source}
         taken = {item.finding.finding_id for item in self._target.read(stream).findings}
         changes = []
         for change in update.changes:
@@ -114,6 +115,11 @@ class _KeepingIdentifiers:
                     finding=replace(change.finding, finding_id=found),
                     event=replace(change.event, finding_id=found),
                 )
+            closed = change.finding
+            if closed.solved_at and not closed.solved_image:
+                # Closed by the first scan after the cut: only the source knows the image that had it.
+                image = copies.get((closed.finding_id, closed.solved_at))
+                change = replace(change, finding=replace(closed, solved_image=image))
             changes.append(change)
         self._target.write(stream, read, replace(update, changes=changes))
 
@@ -159,6 +165,8 @@ def _at_the_cut(finding: Finding, events: Sequence[Event], last_seen: datetime |
         solved_at=solved.at if solved else None,
         solved_commit=solved.commit if solved else None,
         last_seen=last_seen,
+        # The copy of the source is of its last closing: of an earlier one, the image is not known.
+        solved_image=finding.solved_image if solved and solved.at == finding.solved_at else None,
     )
 
 
@@ -252,18 +260,23 @@ class Rebuild:
                 item = StoredFinding(finding, scans[-1].order)
             findings.append(item)
             events.extend((finding, event) for event in before)
-        record = snapshot.record if oldest is None else self._record_at_the_cut(findings, scans)
+        record = snapshot.record if oldest is None else self._record_at_the_cut(findings, scans, snapshot.record.state)
         record = replace(record, version=1, pending=None, identity_version=snapshot.record.identity_version)
         self._target.seed(stream, findings, events, scans, record)
 
-    def _record_at_the_cut(self, findings: Sequence[StoredFinding], scans: Sequence[ScanRecord]) -> StreamRecord:
+    def _record_at_the_cut(
+        self, findings: Sequence[StoredFinding], scans: Sequence[ScanRecord], source: StreamState
+    ) -> StreamRecord:
         successes = [scan.at for scan in scans if scan.outcome is Outcome.PROCESSED]
+        success = successes[-1] if successes else None
+        # The images of the source are those of the cut only when no scan succeeded after it.
+        images = source.images if source.last_success_at == success else ()
         totals: dict[Severity | None, int] = {}
         for finding in (each.finding for each in findings):
             if finding.is_open:
                 totals[finding.severity] = totals.get(finding.severity, 0) + 1
         return StreamRecord(
-            state=StreamState(scans[-1].order, successes[-1] if successes else None),
+            state=StreamState(scans[-1].order, success, images),
             last_scan=scans[-1],
             open_by_severity=totals,
         )

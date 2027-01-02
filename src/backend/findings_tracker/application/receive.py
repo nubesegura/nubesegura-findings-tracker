@@ -23,6 +23,7 @@ from findings_tracker.domain.report import (
     FailureReason,
     ReportError,
     Tool,
+    check_scan_times,
     failed_mark,
     parse_report,
     report_key,
@@ -78,10 +79,12 @@ def _open(compressed: bytes) -> bytes:
     return opened
 
 
-def _checked(compressed: bytes, tool: Tool) -> bytes:
-    """The open report, if it follows the contract and no text of it looks like a secret."""
+def _checked(compressed: bytes, tool: Tool, now: datetime) -> bytes:
+    """The open report, if it follows the contract, its results are recent and no text of it looks like a secret."""
     opened = _open(compressed)
-    for path, kind, value in text_fields(parse_report(opened, tool)):
+    report = parse_report(opened, tool)
+    check_scan_times(report, now)
+    for path, kind, value in text_fields(report):
         if looks_secret(value, kind):
             raise ReportError(FailureReason.UNREDACTED_VALUE, path)
     return opened
@@ -99,7 +102,7 @@ class Receive:
         now = self._clock()
         sender = authorize(claims, tool_name, self._registry, now.date())
         try:
-            opened = _checked(read_body(), sender.tool)
+            opened = _checked(read_body(), sender.tool, now)
         except ReportError as error:
             self._create(sender, failed_mark(sender.tool, error.reason), now)
             return Receipt(sender, Outcome.REFUSED, error.reason, error.path)

@@ -19,15 +19,27 @@ from tests.backend.test_state_api import CLAIMS, ENVIRON, Directory, NoException
 from findings_tracker.adapters.findings_reader import FindingsReader
 from findings_tracker.adapters.history_table import DynamoHistory
 from findings_tracker.adapters.report_store import S3ReportStore
+from findings_tracker.adapters.state_reader import StateReader
 from findings_tracker.application.migrate import Move, StoredFinding
 from findings_tracker.application.process import Pending, Stream, StreamRecord
 from findings_tracker.application.read_findings import Filters, History, Listed, ReadFindings, ReceivedScan
 from findings_tracker.domain.coverage import CheckovMark, GitleaksMark, Match, PipAuditMark, Result
 from findings_tracker.domain.exception_record import ExceptionRecord, RecordType
-from findings_tracker.domain.history import Event, EventType, Finding, Outcome, ScanRecord, Status, StreamState
+from findings_tracker.domain.history import (
+    Cause,
+    Event,
+    EventType,
+    Finding,
+    Image,
+    Outcome,
+    ScanRecord,
+    Status,
+    StreamState,
+)
 from findings_tracker.domain.identity import (
     Attributes,
     CheckovIdentity,
+    EcrIdentity,
     FindingKey,
     GitleaksIdentity,
     Identity,
@@ -38,6 +50,7 @@ from findings_tracker.domain.registry import load_registry
 from findings_tracker.domain.report import MAX_COMPRESSED_BYTES, FailureReason, ScanOrder, Severity, Tool
 from services.findings.app import build as build_findings
 from services.report.app import build as build_report
+from services.state.app import build as build_state
 
 NOW = datetime(2030, 3, 1, 12, tzinfo=UTC)
 TABLE, BUCKET = "sample-history", "sample-bucket"
@@ -575,3 +588,194 @@ def test_ten_thousand_findings_of_one_stream_are_assessed_in_time(same_place: bo
 
     assert time.process_time() - started < 2
     assert sum(each.shown.cover is not None for each in assessed) == (10_000 if same_place else 1)
+
+
+ECR = Path(__file__).parents[1] / "data/ecr"
+ECR_NOW = datetime(2030, 1, 21, 12, tzinfo=UTC)
+ECR_DETAILS = ("open", "informational", "not_reported", "image_retired", "reopened", "other_tool")
+
+
+def example(name: str) -> Any:
+    return json.loads((ECR / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def moment(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def stored_as(shown: Any) -> tuple[Finding, list[Event]]:
+    """The finding that a row or a detail of the examples shows, with its history."""
+    identity: Identity
+    match shown["tool"]:
+        case "ecr":
+            identity = EcrIdentity(shown["image"], shown["package"] or "", shown["rule"])
+        case "pip-audit":
+            identity = PipAuditIdentity(shown["file"], shown["package"], frozenset({shown["rule"]}))
+        case _:
+            commits = frozenset({"d" * 40})
+            identity = GitleaksIdentity(shown["rule"], shown["file"], "d" * 40, commits, 1, False, shown["line"])
+    image = None
+    if shown["state"] == "solved" and shown.get("image_commit"):
+        scanned = datetime.fromisoformat(shown["image_scanned_at"])
+        image = Image(shown["image"], shown["image_commit"], shown["image_digest"], scanned)
+    finding = Finding(
+        shown["finding_id"],
+        key_of(identity),
+        identity,
+        Status(shown["state"]),
+        Severity(shown["severity"]) if shown["severity"] else None,
+        Attributes(line=shown["line"], versions=tuple(shown["versions"])),
+        datetime.fromisoformat(shown["opened_at"]),
+        shown.get("opened_commit", "d" * 40),
+        datetime.fromisoformat(shown["open_since"]),
+        moment(shown["solved_at"]),
+        shown.get("solved_commit"),
+        moment(shown.get("last_seen")) if shown["state"] == "solved" else None,
+        image,
+    )
+    opened = {"type": "opened", "at": shown["opened_at"], "commit": finding.opened_commit, "cause": None}
+    events = [
+        Event(
+            finding.finding_id,
+            EventType(each["type"]),
+            ScanOrder(1, number, 1),
+            datetime.fromisoformat(each["at"]),
+            each["commit"],
+            each.get("tool_version", "1.0"),
+            Cause(each["cause"]) if each["cause"] else None,
+        )
+        for number, each in enumerate(shown.get("history", [opened]), start=1)
+    ]
+    return finding, events
+
+
+def seed_examples(cloud: Cloud) -> None:
+    rows = [*example("findings_all")["findings"], *example("findings_solved")["findings"]]
+    shown = {each["finding_id"]: each for each in rows}
+    shown |= {each["finding_id"]: each for each in (example(f"finding_{name}") for name in ECR_DETAILS)}
+    scans: dict[tuple[int, Tool], list[ScanRecord]] = {}
+    for each in example("scans")["scans"]:
+        reason = FailureReason(each["reason"]) if each["reason"] else None
+        scan = ScanRecord(
+            ScanOrder(*map(int, each["run"].split("-"))),
+            datetime.fromisoformat(each["at"]),
+            each["commit"],
+            each["tool_version"],
+            Outcome(each["outcome"]),
+            reason,
+            each["findings_count"],
+        )
+        scans.setdefault((each["repository_id"], Tool.ECR), []).append(scan)
+    for stream in ((900001, Tool.PIP_AUDIT), (900005, Tool.GITLEAKS)):
+        at = datetime(2030, 1, 21, 6, tzinfo=UTC)
+        scans[stream] = [ScanRecord(ORDER, at, "d" * 40, "1.0", Outcome.PROCESSED, None, 1)]
+    detail = example("finding_open")
+    images = {
+        900001: tuple(
+            Image(name, detail["image_commit"], detail["image_digest"], datetime(2030, 1, 21, 7, 20, tzinfo=UTC))
+            for name in ("ecr-useast2-demo-shop-api-org", "ecr-useast2-demo-shop-worker-org")
+        ),
+        900003: (Image(detail["image"], "e" * 40, detail["image_digest"], datetime(2030, 1, 18, 6, 55, tzinfo=UTC)),),
+    }
+    for (repository, tool), listed in scans.items():
+        found = [
+            stored_as(each)
+            for each in shown.values()
+            if (each["repository_id"], each["tool"]) == (repository, tool.value)
+        ]
+        totals: dict[Severity | None, int] = {}
+        for finding, _ in found:
+            if finding.is_open:
+                totals[finding.severity] = totals.get(finding.severity, 0) + 1
+        last = max(listed, key=lambda scan: scan.order)
+        success = last.at if last.outcome is Outcome.PROCESSED else None
+        state = StreamState(last.order, success, images.get(repository, ()) if tool is Tool.ECR else ())
+        DynamoHistory(cloud.client, TABLE).seed(
+            Stream(str(repository), tool),
+            [StoredFinding(finding, ORDER) for finding, _ in found],
+            [(finding, event) for finding, events in found for event in events],
+            listed,
+            StreamRecord(1, state, None, last, totals),
+        )
+
+
+def test_the_routes_answer_the_examples_of_the_images(cloud: Cloud, tmp_path: Path) -> None:
+    seed_examples(cloud)
+    registered = {
+        900001: ("demo-shop", ("pip-audit", "ecr")),
+        900002: ("demo-batch", ("ecr",)),
+        900003: ("demo-ledger", ("ecr",)),
+        900004: ("demo-portal", ("ecr",)),
+        900005: ("demo-tools", ("gitleaks",)),
+    }
+    repositories = [
+        {
+            "repository_id": repository_id,
+            "visibility": "public",
+            "name": name,
+            "branch": "main",
+            "workflows": {tool: ".github/workflows/sample.yml" for tool in tools},
+            "epoch": 1,
+        }
+        for repository_id, (name, tools) in registered.items()
+    ]
+    registry = tmp_path / "repositories.json"
+    registry.write_text(json.dumps({"repository_owner_id": 1, "repositories": repositories}))
+    settings = SETTINGS | {"REGISTRY_FILE": str(registry)}
+    reader = FindingsReader(cloud.client, TABLE)
+    app = build_findings(settings, Directory(member()), reader, lambda: ECR_NOW, NoExceptions())
+
+    def answer(route: str, query: dict[str, str] | None = None, **path: str) -> Any:
+        return json.loads(app(event(f"GET /api/{route}", query, CLAIMS, **path))["body"])
+
+    state = build_state(
+        settings, Directory(member()), StateReader(cloud.client, TABLE), lambda: ECR_NOW, NoExceptions()
+    )
+    assert json.loads(state(event("GET /api/state"))["body"]) == example("state")
+    for name, query in (
+        ("findings", {"tool": "ecr"}),
+        ("findings_none", {"tool": "ecr", "repository": "900003"}),
+        ("findings_all", None),
+        ("findings_informational", {"severity": "informational"}),
+        ("findings_solved", {"tool": "ecr", "state": "solved"}),
+    ):
+        assert answer("findings", query) == example(name), name
+    for name in ECR_DETAILS:
+        expected = example(f"finding_{name}")
+        assert answer("findings/{id}", id=expected["finding_id"]) == expected, name
+    # The example of the scans is a first page: everything here fits in one.
+    assert answer("scans", {"tool": "ecr"}) == example("scans") | {"next": None}
+    assert answer("exception-form") == example("exception_form")
+    informational = example("findings_informational")["findings"][0]
+    cursor = f"45#{informational['opened_at']}#{informational['finding_id']}"
+    assert [each["severity"] for each in answer("findings", {"cursor": cursor})["findings"]] == [None]
+
+
+def test_ten_thousand_findings_of_images_are_assessed_in_time() -> None:
+    identities = [EcrIdentity("ecr-useast2-demo-shop-api-org", "samplelib", f"CVE-2099-{n}") for n in range(10_000)]
+    stored = Stored([listed(n, Tool.ECR, each, 40, f"{n:05d}") for n, each in enumerate(identities)], [])
+    read = read_of(stored)
+
+    started = time.process_time()
+
+    assert len(read.active(stored.all(), NOW)) == 10_000
+    assert time.process_time() - started < 2
+
+
+def test_an_open_finding_shows_its_own_image_among_several(cloud: Cloud) -> None:
+    first = Image("ecr-useast2-demo-shop-api-org", "a" * 40, "sha256:" + "a" * 64, NOW - timedelta(hours=2))
+    second = Image("ecr-useast2-demo-shop-jobs-org", "b" * 40, "sha256:" + "b" * 64, NOW - timedelta(hours=1))
+    identity = EcrIdentity(second.name, "samplelib", "CVE-2099-0001")
+    shown = replace(finding(1, Severity.HIGH), key=key_of(identity), identity=identity)
+    record = StreamRecord(1, StreamState(ORDER, NOW, (first, second)))
+    history = DynamoHistory(cloud.client, TABLE)
+    opened = Event(shown.finding_id, EventType.OPENED, ORDER, shown.opened_at, "a" * 40, "basic-1")
+    history.seed(Stream(PUBLIC, Tool.ECR), [StoredFinding(shown, ORDER)], [(shown, opened)], [], record)
+
+    body = get(cloud, "findings/{id}", id=shown.finding_id)[1]
+
+    assert (body["image_commit"], body["image_digest"], body["image_scanned_at"]) == (
+        second.commit,
+        second.digest,
+        second.scanned_at.isoformat(),
+    )

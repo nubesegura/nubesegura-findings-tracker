@@ -169,7 +169,13 @@ def test_every_other_token_is_refused_without_data(
 
 @pytest.mark.parametrize(
     "query",
-    [{}, {"tool": "other"}, {"tool": "pip-audit,checkov"}, {"tool": "pip-audit", "repository_id": str(OTHER)}],
+    [
+        {},
+        {"tool": "other"},
+        {"tool": "ecr"},
+        {"tool": "pip-audit,checkov"},
+        {"tool": "pip-audit", "repository_id": str(OTHER)},
+    ],
 )
 def test_a_wrong_or_unknown_parameter_is_a_bad_request(app: App, store: Store, query: dict[str, str]) -> None:
     assert (app(event(query))["statusCode"], store.asked) == (400, [])

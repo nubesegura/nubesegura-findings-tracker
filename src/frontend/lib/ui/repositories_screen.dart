@@ -175,6 +175,7 @@ class _Repository extends StatelessWidget {
         Severity.high => l10n.highCount(n),
         Severity.medium => l10n.mediumCount(n),
         Severity.low => l10n.lowCount(n),
+        Severity.informational => l10n.informationalCount(n),
         Severity.noSeverity => l10n.noSeverityCount(n),
       };
     }
@@ -206,9 +207,12 @@ class _Repository extends StatelessWidget {
           Wrap(
             spacing: AppSpacing.md,
             children: <Widget>[
-              // A phone leaves out the severities without findings.
+              // A phone leaves out the severities without findings, and
+              // "Informational" is only said when there is one.
               for (final Severity severity in Severity.values)
-                if (!compact || open[severity]! > 0) Text(count(severity)),
+                if (open[severity]! > 0 ||
+                    (!compact && severity != Severity.informational))
+                  Text(count(severity)),
             ],
           )
         else if (repository.state != RepositoryState.noFindings &&
@@ -257,10 +261,45 @@ class _ToolRow extends StatelessWidget {
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final DateTime? at = status.lastScanAt;
     final int? age = status.oldByDays;
+    final DateTime? oldSince = status.oldSince;
+    final bool images = status.tool == Tool.ecr;
     // Columns that grow with the text size; a row that does not fit wraps.
     Widget column(String text, double width) => ConstrainedBox(
       constraints: BoxConstraints(minWidth: scaler.scale(width)),
       child: Text(text),
+    );
+
+    final Widget row = Wrap(
+      spacing: AppSpacing.md,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        column(status.tool.label, 80),
+        column(at == null ? l10n.never : formatDate(at), 88),
+        if (status.state == ToolState.failed)
+          Mark(
+            Icons.sync_problem,
+            scanFailure(l10n, status.tool, status.reason),
+            theme.colorScheme.error,
+          ),
+        if (status.state == ToolState.notScanned)
+          Mark(
+            Icons.help_outline,
+            l10n.stateNotScanned,
+            theme.colorScheme.onSurfaceVariant,
+          ),
+        if (age != null)
+          Mark(Icons.warning_amber, l10n.lastScanAge(age), warning),
+        if (oldSince != null)
+          Mark(
+            Icons.warning_amber,
+            l10n.oldImageScan(formatDate(oldSince)),
+            warning,
+          ),
+        if (status.state == ToolState.finished &&
+            age == null &&
+            oldSince == null)
+          Text(l10n.toolFinished),
+      ],
     );
 
     return MergeSemantics(
@@ -275,30 +314,22 @@ class _ToolRow extends StatelessWidget {
             ),
             width: double.infinity,
             alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: AppSpacing.md,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                column(status.tool.label, 80),
-                column(at == null ? l10n.never : formatDate(at), 88),
-                if (status.state == ToolState.failed)
-                  Mark(
-                    Icons.sync_problem,
-                    l10n.stateScanFailed,
-                    theme.colorScheme.error,
-                  ),
-                if (status.state == ToolState.notScanned)
-                  Mark(
-                    Icons.help_outline,
-                    l10n.stateNotScanned,
-                    theme.colorScheme.onSurfaceVariant,
-                  ),
-                if (age != null)
-                  Mark(Icons.warning_amber, l10n.lastScanAge(age), warning),
-                if (status.state == ToolState.finished && age == null)
-                  Text(l10n.toolFinished),
-              ],
-            ),
+            child: images
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      row,
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          left: AppSpacing.md,
+                          bottom: AppSpacing.xs,
+                        ),
+                        child: Text(l10n.imageCoverage),
+                      ),
+                    ],
+                  )
+                : row,
           ),
         ),
       ),

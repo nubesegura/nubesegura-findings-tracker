@@ -44,7 +44,7 @@ class AnswerPipeline:
         asker = authorize_question(claims, self._registry, now.date())
         name = parameters.get(TOOL_PARAMETER)
         tool = next((each for each in Tool if each.value == name), None)
-        if tool is None or set(parameters) != {TOOL_PARAMETER}:
+        if tool is None or tool is Tool.ECR or set(parameters) != {TOOL_PARAMETER}:
             raise BadQuestionError
         # The repository is checked again, whatever the store gives.
         entries = [

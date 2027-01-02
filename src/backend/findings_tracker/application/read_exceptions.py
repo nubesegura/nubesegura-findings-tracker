@@ -219,7 +219,8 @@ class ReadExceptions:
                 each.repository_id,
                 self._name(each),
                 each.branch,
-                tuple(tool for tool in Tool if tool in each.workflows),
+                # Nothing of an image can be accepted (5.5).
+                tuple(tool for tool in Tool if tool in each.workflows and tool is not Tool.ECR),
             )
             for each in self._repositories.values()
         ]

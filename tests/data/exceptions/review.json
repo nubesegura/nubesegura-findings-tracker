@@ -30,7 +30,8 @@
       "open_since": "2030-01-01T08:00:00+00:00",
       "solved_at": null,
       "cover": null,
-      "days_left": 10
+      "days_left": 10,
+      "image": null
     }
   ],
   "total": 1

@@ -19,6 +19,9 @@ from findings_tracker.application.process import Stream, StreamRecord
 from findings_tracker.application.read_findings import Listed
 from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.domain.exception_record import ExceptionRecord
+from findings_tracker.domain.history import Outcome, ScanRecord
+from findings_tracker.domain.registry import load_registry
+from findings_tracker.domain.report import FailureReason, ScanOrder
 from services.state.app import build
 
 ROOT = Path(__file__).parents[2]
@@ -95,18 +98,43 @@ def test_a_secops_member_reads_the_state(capsys: pytest.CaptureFixture[str]) -> 
     assert response["headers"]["cache-control"] == "no-store"
     repositories = json.loads(response["body"])["repositories"]
     assert {each["state"] for each in repositories} == {"not_scanned"}
-    assert repositories[0]["open_by_severity"] == {"critical": 0, "high": 0, "medium": 0, "low": 0, "no_severity": 0}
+    assert repositories[0]["open_by_severity"] == {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "informational": 0,
+        "no_severity": 0,
+    }
     assert repositories[0]["tools"][0] == {
         "tool": "checkov",
         "state": "not_scanned",
         "last_scan_at": None,
         "last_success_at": None,
         "old_by_days": None,
+        "reason": None,
+        "old_since": None,
     }
     [line] = logged(capsys)
     assert (line["route"], line["result"], line["user"]) == ("state", "ok", "opaque-user")
     assert line["signed_in"] == "2030-01-01T00:00:00+00:00"
     assert "sample" not in json.dumps(line)
+
+
+def test_only_a_failed_scan_of_the_images_says_why() -> None:
+    at = datetime(2030, 1, 1, tzinfo=UTC)
+    scan = ScanRecord(ScanOrder(1, 1, 1), at, "a" * 40, None, Outcome.FAILED, FailureReason.TIMEOUT)
+
+    class Failed(Records):
+        def records(self) -> Mapping[Stream, StreamRecord]:
+            listed = load_registry(Path(ENVIRON["REGISTRY_FILE"]).read_bytes()).repositories
+            record = StreamRecord(last_scan=scan)
+            return {Stream(each.stream_key, tool): record for each in listed for tool in each.workflows}
+
+    body = json.loads(app(Directory(member()), Failed())(request())["body"])
+
+    tools = [tool for each in body["repositories"] for tool in each["tools"]]
+    assert {(tool["state"], tool["reason"]) for tool in tools} == {("failed", None)}
 
 
 @pytest.mark.parametrize(

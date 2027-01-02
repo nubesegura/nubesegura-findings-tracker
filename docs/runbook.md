@@ -222,6 +222,9 @@ A new pool or distribution means step 8 again.
 
 **Going back:** revert with a pull request, then `deploy` and `apply`. An older plan cannot be applied.
 The revert keeps the log groups that the change created: `scripts/changesets.sh` stops a plan that removes them.
+**Once a report of ECR images was received, also a failed one**, never go back to a version before the one that added
+ECR images: the code before it does not know this tool and leaves the portal without screens. To stop new reports, take
+`ecr` out of the entry in `config/repositories.json`.
 
 ## Own address
 

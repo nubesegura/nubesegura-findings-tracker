@@ -41,8 +41,28 @@ String severityLabel(AppLocalizations l10n, Severity severity) =>
       Severity.high => l10n.severityHigh,
       Severity.medium => l10n.severityMedium,
       Severity.low => l10n.severityLow,
+      Severity.informational => l10n.severityInformational,
       Severity.noSeverity => l10n.severityNone,
     };
+
+/// That a scan failed and, for the images, why. A reason without its own words
+/// says only that it failed.
+String scanFailure(AppLocalizations l10n, Tool tool, String? reason) {
+  final String? why = tool != Tool.ecr
+      ? null
+      : switch (reason) {
+          'no_image' => l10n.ecrNoImage,
+          'timeout' => l10n.ecrTimeout,
+          'scan_failed' => l10n.ecrScanFailed,
+          'image_not_supported' => l10n.ecrImageNotSupported,
+          'old_result' => l10n.ecrOldResult,
+          'incomplete_result' => l10n.ecrIncompleteResult,
+          'too_large' => l10n.ecrTooLarge,
+          'registry_unreadable' => l10n.ecrRegistryUnreadable,
+          _ => null,
+        };
+  return why == null ? l10n.stateScanFailed : l10n.scanFailedReason(why);
+}
 
 String statusLabel(AppLocalizations l10n, FindingStatus status) =>
     switch (status) {

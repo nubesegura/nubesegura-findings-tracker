@@ -28,10 +28,22 @@ from findings_tracker.application.process import (
 from findings_tracker.application.receive import StoreUnavailableError
 from findings_tracker.application.severity import Answer
 from findings_tracker.domain import identity as identities
-from findings_tracker.domain.history import Change, Event, EventType, Finding, Outcome, ScanRecord, Status, StreamState
+from findings_tracker.domain.history import (
+    Cause,
+    Change,
+    Event,
+    EventType,
+    Finding,
+    Image,
+    Outcome,
+    ScanRecord,
+    Status,
+    StreamState,
+)
 from findings_tracker.domain.identity import (
     Attributes,
     CheckovIdentity,
+    EcrIdentity,
     FindingKey,
     GitleaksIdentity,
     Identity,
@@ -110,15 +122,29 @@ def _read_identity(tool: str, values: dict[str, Any]) -> Identity:
             return CheckovIdentity(values["rule"], values["file"], values["resource"], int(values["number"]))
         case "pip-audit":
             return PipAuditIdentity(values["file"], values["package"], frozenset(values["identifiers"]))
-        case _:
+        case "gitleaks":
             numbers = {"number": int(values["number"]), "origin_line": int(values["origin_line"])}
             fields: dict[str, Any] = values | numbers | {"commits": frozenset(values["commits"])}
             return GitleaksIdentity(**fields)
+        case "ecr":
+            return EcrIdentity(values["image"], values["package"], values["vulnerability"])
+        case _:
+            raise ValueError(tool)
+
+
+def _image(image: Image) -> dict[str, Any]:
+    return asdict(image) | {"scanned_at": _time(image.scanned_at)}
+
+
+def _read_image(values: Mapping[str, str]) -> Image:
+    return Image(values["name"], values["commit"], values["digest"], datetime.fromisoformat(values["scanned_at"]))
 
 
 def _document(finding: Finding) -> dict[str, Any]:
     attributes = asdict(finding.attributes)
-    return {
+    # Only a solved finding of an image has it: the items of the other tools keep their shape.
+    image = {"solved_image": _image(finding.solved_image)} if finding.solved_image else {}
+    return image | {
         "finding_id": finding.finding_id,
         "key_version": finding.key.version,
         "key_digest": finding.key.digest,
@@ -157,6 +183,7 @@ def read_finding(tool: str, values: dict[str, Any]) -> Finding:
         solved_at=_when(values["solved_at"]),
         solved_commit=values["solved_commit"],
         last_seen=_when(values["last_seen"]),
+        solved_image=_read_image(values["solved_image"]) if "solved_image" in values else None,
     )
 
 
@@ -175,8 +202,10 @@ def _finding_item(stream: Stream, change: Change, order: ScanOrder, keep_before:
 
 
 def _event_item(stream: Stream, finding: Finding, event: Event) -> Item:
+    cause = {"cause": event.cause.value} if event.cause else {}
     return _wire(
-        {
+        cause
+        | {
             "PK": f"F#{event.finding_id}",
             "SK": f"E#{event.order}#{event.type}",
             "finding_pk": _partition(stream),
@@ -191,7 +220,8 @@ def _event_item(stream: Stream, finding: Finding, event: Event) -> Item:
 def read_event(finding_id: str, values: dict[str, Any]) -> Event:
     _, order, type_ = values["SK"].split("#")
     at = datetime.fromisoformat(values["at"])
-    return Event(finding_id, EventType(type_), _order(order), at, values["commit"], values["tool_version"])
+    cause = Cause(values["cause"]) if "cause" in values else None
+    return Event(finding_id, EventType(type_), _order(order), at, values["commit"], values["tool_version"], cause)
 
 
 def _scan_values(scan: ScanRecord) -> dict[str, Any]:
@@ -236,7 +266,11 @@ def _read_record(values: dict[str, Any]) -> StreamRecord:
     last_order, pending, last_scan = values["last_order"], values["pending"], values["last_scan"]
     return StreamRecord(
         version=int(values["version"]),
-        state=StreamState(_order(last_order) if last_order else None, _when(values["last_success_at"])),
+        state=StreamState(
+            _order(last_order) if last_order else None,
+            _when(values["last_success_at"]),
+            tuple(map(_read_image, values.get("images", ()))),
+        ),
         pending=Pending(
             _order(pending["order"]),
             datetime.fromisoformat(pending["at"]),
@@ -258,8 +292,10 @@ def _read_record(values: dict[str, Any]) -> StreamRecord:
 
 def _state_item(stream: Stream, record: StreamRecord) -> Item:
     pending, last_scan, state = record.pending, record.last_scan, record.state
+    images = {"images": [_image(image) for image in state.images]} if state.images else {}
     return _state_key(stream) | _wire(
-        {
+        images
+        | {
             "version": record.version,
             "identity_version": record.identity_version,
             "rules_run": list(record.rules_run),

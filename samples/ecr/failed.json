@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "tool": "ecr",
+  "tool_version": "basic-1",
+  "result": "failed",
+  "reason": "registry_unreadable"
+}
