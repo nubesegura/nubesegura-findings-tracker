@@ -178,8 +178,10 @@ _FINDING = Record(
         "remediation_url": _Nullable(inner=_text()),
         "daily_notice": _BOOLEAN,
         "repo_name": _Nullable(inner=Text(max_length=256, forbidden=_SURROGATE, min_length=0)),
+        # Admitted so that a report with it is not refused; ignored for now.
+        "project_name": _Nullable(inner=Text(max_length=256, forbidden=_SURROGATE, min_length=0)),
     },
-    optional=frozenset({"repo_name"}),
+    optional=frozenset({"repo_name", "project_name"}),
 )
 _COVERAGE = Record(
     {
