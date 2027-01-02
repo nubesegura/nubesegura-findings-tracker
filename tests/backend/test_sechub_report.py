@@ -49,6 +49,14 @@ def test_the_repository_is_optional(given: str | None, stored: str | None) -> No
     assert report.parse_detail(json.dumps(loaded).encode(), first()).rows[0].repo_name == stored
 
 
+@pytest.mark.parametrize("given", [None, "", "demo-project", "d" * 256])
+def test_the_project_is_admitted_and_ignored(given: str | None) -> None:
+    loaded = document()
+    without = report.parse_detail(json.dumps(loaded).encode(), first())
+    loaded["findings"][0]["project_name"] = given
+    assert report.parse_detail(json.dumps(loaded).encode(), first()) == without
+
+
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
@@ -76,6 +84,8 @@ def test_rejected_samples(name: str, reason: Reason) -> None:
         ("control_title", "d" * 1025),
         ("account_name", "d" * 257),
         ("repo_name", "d" * 257),
+        ("project_name", "d" * 257),
+        ("project_name", 1),
         ("severity", "demo"),
         ("state", "demo"),
         ("suppressed", 1),
