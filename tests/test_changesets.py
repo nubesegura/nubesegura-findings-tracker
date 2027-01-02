@@ -15,6 +15,7 @@ PLAN = f"plan-{SHA}-7-1"
 ACCOUNT = "1" * 12
 SECRETS = {
     "ROLE_ARN": f"arn:aws:iam::{ACCOUNT}:role/deploy",
+    "ROLE_ID": "AROA" + "X" * 17,
     "ALERT_EMAIL": "owner@example.com",
     "BREAK_GLASS_ROLE_NAME": "hidden-break-glass",
     "PRIVATE_REPOSITORY_NAMES": '{"1":"hidden-repository"}',
@@ -142,6 +143,18 @@ def test_the_mask_hides_every_private_value(tmp_path: Path) -> None:
     portal = ("SAML_METADATA_URL", "IDENTITY_STORE_ID", "SECOPS_GROUP_ID", "INSTANCE_KEY_ARN")
     assert {SECRETS[name] for name in portal} <= masked
     assert_nothing_private(shown)
+
+
+def test_the_mask_needs_the_unique_id_of_the_deploy_role(tmp_path: Path) -> None:
+    role_id = SECRETS["ROLE_ID"]
+    code, shown = run(tmp_path, "mask")
+    assert code == 0 and {f"::add-mask::{role_id}", f"::add-mask::{role_id[:12]}"} <= set(shown.splitlines())
+
+    # Missing, another kind of ID, too short, with the session name, in lower case.
+    for wrong in ("", "AIDA" + "X" * 17, "AROA" + "X" * 11, role_id + ":session", role_id.lower()):
+        code, shown = run(tmp_path, "mask", extra={"ROLE_ID": wrong})
+        assert code != 0 and "The secret ROLE_ID is missing or is not" in shown, shown
+        assert not wrong or wrong not in shown, shown
 
 
 def test_plan_and_apply_show_nothing_private_also_when_they_fail(tmp_path: Path) -> None:
@@ -370,6 +383,15 @@ def test_only_the_infra_jobs_of_main_reach_aws() -> None:
             uses = " ".join(str(step.get("uses")) for step in job.get("steps", []))
             if "configure-aws-credentials" in uses:
                 assert name in ("deploy", "apply") and job["environment"] == "infra"
+            # The mask step, with the role ID, runs before the sign-in.
+            steps = job.get("steps", [])
+            for index, step in enumerate(steps):
+                if "configure-aws-credentials" in str(step.get("uses")):
+                    assert any(
+                        before.get("run") == "bash scripts/changesets.sh mask"
+                        and before.get("env", {}).get("ROLE_ID") == "${{ secrets.ROLE_ID }}"
+                        for before in steps[:index]
+                    ), name
             if name in ("deploy", "apply") and "id-token" in job["permissions"]:
                 assert job["environment"] == "infra" and job["if"] == "github.ref == 'refs/heads/main'"
     # YAML reads the key "on" as true.

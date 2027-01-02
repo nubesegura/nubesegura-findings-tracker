@@ -22,9 +22,17 @@ repository names into an issue, a pull request or a log.
    | Secret | Value |
    |---|---|
    | `ROLE_ARN` | ARN of the deploy role of the accounts baseline in Security |
+   | `ROLE_ID` | Unique ID (`AROA...`) of that role, masked like the other private values. Loaded as shown below |
    | `ALERT_EMAIL` | Mailbox of the alarms and budget notices |
    | `BREAK_GLASS_ROLE_NAME` | Name of the break-glass role of the baseline |
    | `PRIVATE_REPOSITORY_NAMES` | JSON object, numeric repository ID to name: `{"<id>":"<name>"}`, or `{}` |
+
+   `ROLE_ID` is loaded without showing it, and again, before any run, if the role is created again:
+
+   ```bash
+   id="$(aws iam get-role --profile <profile> --role-name <role name> --query Role.RoleId --output text)" &&
+     printf %s "$id" | gh secret set ROLE_ID --env infra --repo <owner>/<repository>
+   ```
 
    The portal needs four more, set together once the SAML application exists (below). While none is set, the portal
    and edge stacks are left out; with only some of them set, `deploy` stops.
@@ -80,7 +88,7 @@ to the repository can start `apply`, limited to `main`.**
 4. Download the logs of both runs, copy their summaries too, and search them for private values:
 
    ```bash
-   grep -rniE '[0-9]{12}|arn:aws|bckt-|AWSReservedSSO|d-[0-9a-f]{10}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]|https?://[^ ]*(saml|metadata)' <folder>
+   grep -rniE '[0-9]{12}|AROA[A-Z0-9]{12}|arn:aws|bckt-|AWSReservedSSO|d-[0-9a-f]{10}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]|https?://[^ ]*(saml|metadata)' <folder>
    grep -rniF -f <file outside the repository> <folder>
    ```
 
