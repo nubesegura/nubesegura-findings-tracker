@@ -38,11 +38,12 @@ def test_the_committed_list_has_the_pilots_and_no_test_sender() -> None:
         ("nubesegura-findings-honeypot-software", False, None, "1516158196"),
         ("nubesegura-findings-honeypot-infra", False, None, "1516158250"),
         ("nubesegura-controls-portal", False, None, "1506518280"),
+        ("nubesegura-findings-honeypot-image", False, None, "1521247574"),
     ]
-    assert [(r.branch, r.epoch) for r in registry.repositories] == [("main", 1)] * 4
+    assert [(r.branch, r.epoch) for r in registry.repositories] == [("main", 1)] * 5
     tools = [set(r.workflows) for r in registry.repositories]
     code = {Tool.CHECKOV, Tool.PIP_AUDIT, Tool.GITLEAKS}
-    assert tools == [code, {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}, code]
+    assert tools == [code, {Tool.PIP_AUDIT, Tool.GITLEAKS}, {Tool.CHECKOV}, code, {Tool.ECR}]
     # The removed test sender is refused.
     assert registry.find(registry.repository_owner_id, 1509550041, date(2026, 12, 1)) is None
 

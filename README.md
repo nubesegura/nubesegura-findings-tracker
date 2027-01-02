@@ -5,7 +5,7 @@ behind sign-in, to the security operations group.
 
 **Status:** in construction, with real reports. The portal has the screens Repositories, Findings, with
 the detail of each finding, and Scans, with the download of the original report. `config/repositories.json` lists the
-first two pilots and two public test repositories with findings on purpose; the other pilots join later.
+first two pilots and three public test repositories with findings on purpose; the other pilots join later.
 
 ## Local demonstration
 
