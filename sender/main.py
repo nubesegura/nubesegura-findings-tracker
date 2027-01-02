@@ -2,7 +2,8 @@
 
 `send` (the default) sends the report and never makes a workflow fail: a scan that fails is sent as failed, with a
 closed reason and nothing of the tool. `ask` only asks for the exceptions and never fails either. `check` compares the
-scan with them and ends as `compare.py` does; anything that goes wrong ends with 2, never with a pass.
+scan with them and ends as `compare.py` does; anything that goes wrong ends with 2, never with a pass. The images
+(`ecr`) are only sent.
 """
 
 import argparse
@@ -16,7 +17,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(_ROOT), str(_ROOT / "src" / "backend")]
 try:
     from findings_tracker.domain.report import FailureReason, Tool, failed_mark
-    from sender import ask, checkov, compare, gitleaks, pip_audit, send
+    from sender import ask, checkov, compare, ecr, gitleaks, pip_audit, send
     from sender.evidence import ScanFailed, tracked_files
 except Exception:
     if __name__ != "__main__":
@@ -46,6 +47,7 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--rules", type=Path, help="checkout of the rules repository")
     parser.add_argument("--folder", action="append", help="folder for Checkov; `templates` if none")
     parser.add_argument("--environment", default="prod", help="rule set of Checkov")
+    parser.add_argument("--images", default="", help="names of the images of `ecr`, or `none`")
     return parser.parse_args(argv)
 
 
@@ -65,10 +67,12 @@ def _scan(arguments: argparse.Namespace) -> bytes:
     return checkov.scan(options, repository, tracked)
 
 
-def _report(arguments: argparse.Namespace) -> bytes:
+def _report(arguments: argparse.Namespace, runtime: send.Runtime) -> bytes:
     """The report of the scan, also when it fails."""
     tool = Tool(arguments.tool)
     try:
+        if tool is Tool.ECR:
+            return ecr.scan(arguments.images, arguments.repository.resolve(), runtime)
         return _scan(arguments)
     except Exception as error:
         reason = error.reason if isinstance(error, ScanFailed) else FailureReason.TOOL_ERROR
@@ -97,7 +101,7 @@ def _ask(tool: Tool, runtime: send.Runtime) -> None:
 
 
 def _check(arguments: argparse.Namespace, runtime: send.Runtime) -> int:
-    data = _report(arguments)
+    data = _report(arguments, runtime)
     environ = runtime.environ
     branch = environ.get("GITHUB_BASE_REF") or environ.get("GITHUB_REF_NAME", "")
     reader: compare.Reader = compare.read_answer
@@ -119,13 +123,20 @@ def main(argv: list[str], runtime: send.Runtime) -> int:
     try:
         arguments = _arguments(argv)
         tool = Tool(arguments.tool)
+        if tool is Tool.ECR:
+            checking = arguments.mode == "check"
+            # Before entering AWS, so that the scan of the day is not spent on a report that cannot leave.
+            send.endpoint(runtime.environ, tool)
+            token = (send.TOKEN_URL_VARIABLE, send.TOKEN_REQUEST_VARIABLE)
+            if arguments.mode != "send" or not all(runtime.environ.get(name) for name in token):
+                raise ValueError("the images cannot be sent")
         if arguments.mode == "check":
             checking = True
             return _check(arguments, runtime)
         if arguments.mode == "ask":
             _ask(tool, runtime)
         else:
-            send.send_report(_report(arguments), tool, runtime)
+            send.send_report(_report(arguments, runtime), tool, runtime)
     except Exception:
         # No detail: the text of an exception can carry a path, a value or the address.
         if checking:

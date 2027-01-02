@@ -67,6 +67,45 @@ def test_wrong_arguments_are_one_warning(argv: list[str], capsys: pytest.Capture
     assert step(argv, capsys) == ([], "::warning::The findings report was not sent.\n")
 
 
+@pytest.mark.parametrize(("images", "sent"), [("--images=none", []), ("--images=", "tool_error")])
+def test_only_the_exact_none_sends_an_empty_list_of_images(
+    images: str, sent: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    posted, _ = step(["ecr", images], capsys)
+    report = json.loads(posted[0])
+    assert report.get("reason", report.get("images")) == sent
+
+
+@pytest.mark.parametrize("missing", [send.URL_VARIABLE, send.TOKEN_URL_VARIABLE, send.TOKEN_REQUEST_VARIABLE])
+def test_images_that_cannot_be_sent_are_one_warning_before_entering_aws(
+    missing: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sender.main.ecr.scan", lambda *_: pytest.fail("the scan of the day would be spent"))
+    output = step(["ecr", "--images=none"], capsys, **{missing: ""})
+    assert output == ([], "::warning::The findings report was not sent.\n")
+
+
+@pytest.mark.parametrize(
+    ("mode", "code", "line"),
+    [
+        ("check", 2, "::error::The check did not run."),
+        ("ask", 0, "::warning::The exceptions could not be read (no_answer)."),
+    ],
+)
+def test_images_are_only_sent(
+    mode: str, code: int, line: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Neither the reader nor the question is reached: the same line would also end a later failure.
+    monkeypatch.setattr("sender.main.ecr.scan", lambda *_: pytest.fail("the images were read"))
+    monkeypatch.setattr(main, "_ask", lambda *_: pytest.fail("the exceptions were asked for"))
+    # With everything that sending needs, so that only the mode stops it.
+    environ = {send.URL_VARIABLE: "https://reception.example/reports"}
+    environ |= {send.TOKEN_URL_VARIABLE: "https://token.example/id?v=2", send.TOKEN_REQUEST_VARIABLE: "fake-request"}
+    runtime = send.Runtime(environ, lambda *_, **__: pytest.fail("no request"))
+    assert main.main(["ecr", "--images=none", f"--mode={mode}"], runtime) == code
+    assert capsys.readouterr().out.startswith(line)
+
+
 def test_check_stops_and_ask_hands_on_the_answer(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S603, S607 - a fixed command
     (tmp_path / "output").write_text("")

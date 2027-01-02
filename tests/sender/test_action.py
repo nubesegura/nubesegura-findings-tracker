@@ -5,6 +5,7 @@ Nothing is sent: without the address of the reception the program only says so.
 
 import base64
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -198,3 +199,128 @@ def test_the_rules_of_checkov_are_never_next_to_the_token(tmp_path: Path) -> Non
 def test_the_actions_it_uses_are_pinned_by_commit() -> None:
     used = [step["uses"] for step in STEPS if "uses" in step]
     assert used and all(len(name.rpartition("@")[2]) == 40 for name in used)
+
+
+ECR_SECRETS = {
+    "ECR_READ_ROLE_ARN": "arn:aws:iam::000000000000:role/demo-reader",
+    "FINDINGS_INGEST_URL": "https://reception.invalid/reports",
+    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.invalid/token",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fake",
+}
+
+
+def false_reader(tmp_path: Path) -> str:
+    """A Python that records what the installer and the program that reads and sends receive."""
+    program = stub(
+        tmp_path / "in-venv",
+        f'case "$*" in *sender/main.py*) env > "{tmp_path}/main-env"; printf "%s\\n" "$@" > "{tmp_path}/main-args";;\n'
+        f'*) env > "{tmp_path}/pip-env";; esac',
+    )
+    python = stub(
+        tmp_path / "python",
+        f'case "$*" in *"-m venv"*) env > "{tmp_path}/venv-env"; mkdir -p "$4/bin"; cp "{program}" "$4/bin/python";;\n'
+        f'*) exec "{program}" "$@";; esac',
+    )
+    return str(python)
+
+
+def names_in(path: Path) -> set[str]:
+    return {line.partition("=")[0] for line in path.read_text().splitlines()}
+
+
+@pytest.mark.parametrize("images", ["", "none", "ecr-useast2-demo-web-org  ecr-useast2-demo-api-org; $(touch ran) *"])
+def test_the_images_reach_the_reader_as_they_are(tmp_path: Path, images: str) -> None:
+    variables = {"SETUP_PYTHON": false_reader(tmp_path), "IMAGES": images}
+
+    run_action(tmp_path, "ecr", cwd=tmp_path, variables=variables)
+
+    assert (tmp_path / "main-args").read_text().splitlines()[-1] == f"--images={images}"
+    assert not (tmp_path / "ran").exists()
+
+
+def test_the_installer_gets_neither_the_role_nor_the_address_nor_the_token(tmp_path: Path) -> None:
+    run_action(tmp_path, "ecr", variables={"SETUP_PYTHON": false_reader(tmp_path)} | ECR_SECRETS)
+
+    for name in ("venv-env", "pip-env"):
+        assert not ECR_SECRETS.keys() & names_in(tmp_path / name)
+    assert ECR_SECRETS.keys() <= names_in(tmp_path / "main-env")
+    # The preparation of Python is a step of its own: its values are blanked there.
+    assert STEPS[0]["env"] == {"FINDINGS_INGEST_URL": "", "ECR_READ_ROLE_ARN": ""}
+
+
+def test_the_other_tools_get_neither_the_role_nor_the_images(tmp_path: Path) -> None:
+    variables = {"SETUP_PYTHON": false_reader(tmp_path), "IMAGES": "none"} | ECR_SECRETS
+
+    run_action(tmp_path, "gitleaks", variables=variables)
+
+    assert not {"ECR_READ_ROLE_ARN", "IMAGES"} & names_in(tmp_path / "main-env")
+    assert "--images" not in (tmp_path / "main-args").read_text()
+
+
+def test_the_images_are_an_input_that_is_empty_by_default() -> None:
+    action = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+
+    assert action["inputs"]["images"]["default"] == ""
+    assert STEPS[-1]["env"]["IMAGES"] == "${{ inputs.images }}"
+
+
+# The real program, with a transport that answers the token and keeps what is posted instead of a network.
+NO_NETWORK = """
+import gzip, os, runpy, sys
+from pathlib import Path
+
+program = runpy.run_path(sys.argv[1])
+from sender import send
+
+
+def transport(method, url, headers, body, **_):
+    if method == "GET":
+        return 200, b'{"value": "token"}'
+    Path(__file__).with_name("posted.json").write_bytes(gzip.decompress(body))
+    return 202, b""
+
+
+raise SystemExit(program["main"](sys.argv[2:], send.Runtime(os.environ, transport)))
+"""
+
+
+@pytest.mark.parametrize(
+    ("missing", "images", "reason"),
+    [
+        ("ECR_READ_ROLE_ARN", "ecr-useast2-demo-web-org", "registry_unreadable"),
+        ("", "", "tool_error"),
+        ("boto3", "ecr-useast2-demo-web-org", "setup_failed"),
+        ("FINDINGS_INGEST_URL", "none", None),
+        ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "none", None),
+    ],
+)
+def test_a_missing_value_never_stops_the_job(tmp_path: Path, missing: str, images: str, reason: str | None) -> None:
+    checkout = tmp_path / "checkout"
+    git = ["git", "-c", "user.name=demo", "-c", "user.email=demo@example.invalid", "-C", str(checkout)]
+    subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, timeout=30)  # noqa: S603, S607 - fixed words
+    subprocess.run([*git, "commit", "--quiet", "--allow-empty", "-m", "demo"], check=True, timeout=30)  # noqa: S603
+    (tmp_path / "no_network.py").write_text(NO_NETWORK)
+    # The installation fails, so the program runs with this Python; with `-S` it has no package, so no boto3.
+    isolated = "-I -S" if missing == "boto3" else "-I"
+    python = stub(
+        tmp_path / "python",
+        'case "$*" in *"-m venv"*) exit 1;;\n'
+        f'*sender/main.py*) shift; exec "{sys.executable}" {isolated} "{tmp_path}/no_network.py" "$@";; esac\n'
+        f'exec "{sys.executable}" "$@"',
+    )
+    variables = {name: value for name, value in ECR_SECRETS.items() if name != missing}
+
+    output = run_action(
+        tmp_path,
+        "ecr",
+        variables=variables | {"SETUP_PYTHON": str(python), "IMAGES": images, "REPOSITORY": str(checkout)},
+    )
+
+    posted = tmp_path / "posted.json"
+    if reason is None:
+        assert "The findings report was not sent." in output
+        assert not posted.exists()
+    else:
+        assert f"The ecr scan failed ({reason})." in output
+        assert json.loads(posted.read_bytes())["reason"] == reason
+    assert "arn:aws" not in output
