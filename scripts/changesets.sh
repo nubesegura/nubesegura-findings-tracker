@@ -62,6 +62,9 @@ mask() {
   [[ $name != *$'\n'* ]] || die "The secret HOOKS_TABLE_KEY_ARN must be one line"
   hide "$name" && hide "$(cut -d: -f5 <<<"$name")" && hide "${name##*/}"
   hide "$(cut -d: -f5 <<<"$ROLE_ARN")"
+  # Also the unique ID of the role and its first 12 characters, before the sign-in.
+  [[ ${ROLE_ID:-} =~ ^AROA[A-Z0-9]{12,}$ ]] || die "The secret ROLE_ID is missing or is not a role unique ID (AROA...)"
+  hide "$ROLE_ID" && hide "${ROLE_ID:0:12}"
   names="$(jq -r 'if type == "object" then .[] else error("") end' <<<"$PRIVATE_REPOSITORY_NAMES" 2>/dev/null)" ||
     die "PRIVATE_REPOSITORY_NAMES must be a JSON object"
   while IFS= read -r name; do hide "$name"; done <<<"$names"

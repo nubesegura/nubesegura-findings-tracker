@@ -96,6 +96,7 @@ jobs:
       - name: Mask private values
         env:
           ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          ROLE_ID: ${{ secrets.ROLE_ID }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           BREAK_GLASS_ROLE_NAME: ${{ secrets.BREAK_GLASS_ROLE_NAME }}
           PRIVATE_REPOSITORY_NAMES: ${{ secrets.PRIVATE_REPOSITORY_NAMES }}
